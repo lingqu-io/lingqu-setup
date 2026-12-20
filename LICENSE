@@ -1,0 +1,102 @@
+灵渠接入向导许可协议 1.0
+Lingqu Setup License 1.0
+
+Copyright (c) 2026 Lingqu. All rights reserved.
+
+本协议有中文和英文两个版本，内容不一致时以英文版为准。
+This license is given in Chinese and in English. If they differ, the English
+text applies.
+
+
+中文
+
+「本软件」指本仓库的源码和安装脚本，以及由它们编译出的程序。「灵渠服务」指灵渠
+通过 lingqu.io 和 api.lingqu.io 提供的服务。「你」指使用本软件的个人或组织。
+
+1. 允许的用途。在遵守本协议的前提下，你可以：
+   (a) 安装和运行本软件，把你自己的客户端接入灵渠服务，以及检查、更改和恢复这些
+       配置；
+   (b) 阅读、编译和测试本软件，用来了解它做了什么、核对程序与源码是否一致，或查找
+       安全问题；
+   (c) 为 (a) 或 (b) 修改本软件，供你自己使用，或把改动提交给灵渠。
+
+2. 禁止的用途。未经灵渠书面许可，你不可以：
+   (a) 用本软件或其中任何部分，接入、配置或推广灵渠服务以外的模型接口服务；
+   (b) 把本软件或其中任何部分，用于与灵渠服务或本软件竞争的产品或服务；
+   (c) 发布、分发、出售、出租或再许可本软件或它的修改版。你可以分享本仓库和
+       lingqu.io 的链接。在 GitHub 上按平台条款查看和复刻（fork）本仓库不受此项
+       限制，但复刻后的内容仍受本协议约束；
+   (d) 删除或改动本软件里的版权声明和本协议。
+
+3. 名称和标识。本协议不授予使用「灵渠」「Lingqu」名称和标识的权利，如实说明本软件
+   的来源除外。
+
+4. 第三方组件。本软件包含的第三方组件按各自的许可证授权，见
+   THIRD-PARTY-NOTICES.txt。本协议不限制你依据那些许可证享有的权利。
+
+5. 提交改动。你向灵渠提交改动，即确认你有权提交，并允许灵渠以任何条款永久使用、
+   修改和发布这些改动，不需要付费。
+
+6. 灵渠服务。使用灵渠服务还须遵守它的服务条款：
+   https://lingqu.io/terms-of-service
+
+7. 终止。你违反本协议时，本协议给你的权利立即终止，你必须停止使用本软件并删除所有
+   副本。恢复你自己电脑上原来的配置不受影响。
+
+8. 无担保。本软件按现状提供，不附带任何明示或默示的担保。在法律允许的范围内，灵渠
+   不对使用或无法使用本软件造成的任何损失负责。
+
+9. 法定权利。法律规定不能以协议排除的权利，不受本协议影响。
+
+
+English
+
+"The software" means the source code and install scripts in this repository and
+the programs built from them. "The Lingqu service" means the service that
+Lingqu provides through lingqu.io and api.lingqu.io. "You" means the person or
+organization using the software.
+
+1. Permitted use. As long as you follow this license, you may:
+   (a) install and run the software to connect your own clients to the Lingqu
+       service, and to check, change and restore that configuration;
+   (b) read, build and test the software to learn what it does, to check that a
+       program matches its source, or to look for security problems;
+   (c) modify the software for (a) or (b), for your own use or to submit the
+       change to Lingqu.
+
+2. Prohibited use. Without written permission from Lingqu, you may not:
+   (a) use the software or any part of it to connect to, configure or promote
+       any model API service other than the Lingqu service;
+   (b) use the software or any part of it in a product or service that competes
+       with the Lingqu service or with the software;
+   (c) publish, distribute, sell, rent or sublicense the software or a modified
+       version of it. You may share links to this repository and to lingqu.io.
+       Viewing and forking this repository on GitHub under GitHub's terms is
+       not restricted by this item, but a fork stays under this license;
+   (d) remove or change the copyright notices in the software or this license.
+
+3. Names and marks. This license gives no right to use the names "灵渠" and
+   "Lingqu" or their logos, except to state truthfully where the software comes
+   from.
+
+4. Third-party components. The third-party components in the software are
+   licensed under their own terms, listed in THIRD-PARTY-NOTICES.txt. This
+   license does not limit your rights under those terms.
+
+5. Contributions. By submitting a change to Lingqu, you confirm that you have
+   the right to do so, and you permit Lingqu to use, modify and publish the
+   change permanently, under any terms and without payment.
+
+6. The Lingqu service. Use of the Lingqu service is also subject to its terms
+   of service: https://lingqu.io/terms-of-service
+
+7. Termination. If you break this license, your rights under it end at once,
+   and you must stop using the software and delete every copy. You may still
+   restore the original configuration on your own computer.
+
+8. No warranty. The software is provided as is, without warranty of any kind,
+   express or implied. To the extent the law allows, Lingqu is not liable for
+   any loss caused by using the software or being unable to use it.
+
+9. Statutory rights. Nothing here limits rights that the law does not allow an
+   agreement to exclude.

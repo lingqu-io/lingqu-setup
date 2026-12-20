@@ -1,0 +1,833 @@
+// Package ui is the wizard: one flow of screens, drawn either as a full-screen
+// terminal interface or as plain numbered questions.
+package ui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/lingqu-io/lingqu-setup/internal/client"
+	"github.com/lingqu-io/lingqu-setup/internal/gateway"
+	"github.com/lingqu-io/lingqu-setup/internal/store"
+)
+
+// Kind is how a screen takes its answer.
+type Kind int
+
+const (
+	Choose Kind = iota // one of Options
+	Pick               // any of Options
+	Secret             // a pasted key
+	Finish             // nothing left to answer
+)
+
+// Option is one line of a list.
+type Option struct {
+	ID, Label string
+	Side      string // a second column
+	Tag       string // "recommended"
+	Hint      string // shown while the option is focused
+	On        bool   // ticked, for Pick
+}
+
+// Screen is what the user sees at one moment.
+type Screen struct {
+	ID         string
+	Step       int // 1 to Steps; 0 outside the numbered steps
+	StepName   string
+	Title      string
+	Text       string
+	Rows       []string // a longer list that may scroll
+	Kind       Kind
+	Options    []Option
+	Cursor     int
+	Warn, Fail string
+}
+
+// Steps is the number of numbered steps.
+const Steps = 5
+
+// Job is work between two screens. Cmd, if set, needs the terminal to itself.
+type Job struct {
+	Label string
+	Run   func(context.Context) func() *Job // the returned function updates the flow
+	Cmd   *exec.Cmd
+	After func(error) *Job // for Cmd
+}
+
+// part is one client being set up.
+type part struct {
+	group   gateway.Group
+	client  *client.Client
+	setup   client.Setup
+	models  []gateway.Model
+	missing bool
+	trial   *client.Trial
+}
+
+// Flow holds the answers and decides what comes next. Its methods are called
+// from one goroutine; jobs touch it only through the function they return.
+type Flow struct {
+	System  client.System
+	Store   store.Store
+	Gateway *gateway.Client
+	Open    func(url string) bool // opens a browser
+
+	lang    string
+	screen  string
+	history []string
+	use     string
+	groups  []gateway.Group
+	parts   []*part
+	skip    bool // skip Claude Code's permission prompts
+	env     []client.Conflict
+	envOff  bool
+	catalog gateway.Catalog
+	fail    string
+	opened  string // the page the last choice opened, for copying by hand
+	result  []string
+	ok      bool
+}
+
+// Links into the website. The campaign tags show up in Lingqu's own sign-up
+// statistics; the tool itself reports nothing.
+const (
+	registerURL = gateway.Site + "/register?utm_source=setup&utm_medium=cli&utm_campaign=setup"
+	keysURL     = gateway.Site + "/console#keys"
+	walletURL   = gateway.Site + "/console#wallet"
+	usageURL    = gateway.Site + "/console#usage"
+	guideURL    = gateway.Site + "/guide"
+)
+
+// NewFlow starts at the menu if there is something to manage, otherwise at the
+// first question.
+func NewFlow(s client.System, g *gateway.Client, open func(string) bool, lang string) *Flow {
+	f := &Flow{System: s, Store: store.Store{Dir: s.State}, Gateway: g, Open: open, lang: lang, screen: "use", skip: !s.IsRoot, envOff: true}
+	if f.Store.Configured() {
+		f.screen = "menu"
+		f.groups = f.configured()
+		f.skip = f.skip && f.Store.Notes()["permissions"] != "ask"
+	}
+	return f
+}
+
+// configured lists the groups set up by earlier runs.
+func (f *Flow) configured() []gateway.Group {
+	var groups []gateway.Group
+	for _, id := range strings.Fields(f.Store.Notes()["groups"]) {
+		groups = append(groups, gateway.Group(id))
+	}
+	return groups
+}
+
+// StartRestore opens the wizard at the restore question. It reports false when
+// there is nothing to restore.
+func (f *Flow) StartRestore() bool {
+	if !f.Store.Configured() {
+		return false
+	}
+	f.history, f.screen = []string{f.screen}, "restore"
+	return true
+}
+
+func (f *Flow) t(key string, args ...any) string { return translate(f.lang, key, args...) }
+
+// NextLanguage switches the interface language.
+func (f *Flow) NextLanguage() {
+	f.lang = languages[(slices.Index(languages, f.lang)+1)%len(languages)]
+}
+
+// Prices loads the public price list in the background. Without it the group
+// screen simply shows no prices.
+func (f *Flow) Prices() *Job {
+	return &Job{Run: func(ctx context.Context) func() *Job {
+		catalog, err := f.Gateway.Catalog(ctx)
+		return func() *Job {
+			if err == nil {
+				f.catalog = catalog
+			}
+			return nil
+		}
+	}}
+}
+
+func (f *Flow) goTo(screen string) *Job {
+	f.history = append(f.history, f.screen)
+	f.screen, f.fail = screen, ""
+	return nil
+}
+
+// Back returns to the previous screen, or reports that there is none.
+func (f *Flow) Back() bool {
+	if len(f.history) == 0 || f.screen == "done" {
+		return false
+	}
+	f.screen, f.fail = f.history[len(f.history)-1], ""
+	f.history = f.history[:len(f.history)-1]
+	return true
+}
+
+// Ended reports whether the result is on screen.
+func (f *Flow) Ended() bool { return f.screen == "done" }
+
+// Summary is the result as plain text, to leave in the terminal.
+func (f *Flow) Summary() string {
+	if !f.Ended() {
+		return ""
+	}
+	return strings.Join(f.result, "\n")
+}
+
+func (f *Flow) groupName(g gateway.Group) string { return f.t("group." + string(g)) }
+
+// at splits a screen ID such as "key:1" into its name and the part it is about.
+func (f *Flow) at() (string, int, *part) {
+	name, number, found := strings.Cut(f.screen, ":")
+	if !found {
+		return name, 0, nil
+	}
+	i := int(number[0] - '0')
+	return name, i, f.parts[i]
+}
+
+func recommended(use string) gateway.Group {
+	switch use {
+	case "frontend":
+		return gateway.Antigravity
+	case "budget":
+		return gateway.OpenAI
+	case "self":
+		return ""
+	}
+	return gateway.Claude
+}
+
+// best is the group to suggest: the one for this use, or while that is out of
+// stock the next one that is not.
+func (f *Flow) best() gateway.Group {
+	best := recommended(f.use)
+	if best == "" || !f.catalog.SoldOut(best) {
+		return best
+	}
+	for _, g := range []gateway.Group{gateway.Claude, gateway.OpenAI, gateway.Antigravity} {
+		if !f.catalog.SoldOut(g) {
+			return g
+		}
+	}
+	return ""
+}
+
+// waiting names what the part's choice is waiting for: the group or the model
+// that is out of stock. It is empty when there is nothing to wait for.
+func (f *Flow) waiting(p *part) string {
+	if f.catalog.SoldOut(p.group) {
+		return f.groupName(p.group)
+	}
+	if f.catalog.Out(p.group, p.setup.Model) {
+		return p.setup.Model
+	}
+	return ""
+}
+
+// Screen describes the current screen.
+func (f *Flow) Screen() Screen {
+	name, i, p := f.at()
+	s := Screen{ID: f.screen, Title: f.t(name + ".title"), Text: f.t(name + ".text"), Fail: f.fail}
+	step := func(n int, name string) { s.Step, s.StepName = n, f.t("step."+name) }
+	add := func(ids ...string) {
+		for _, id := range ids {
+			s.Options = append(s.Options, Option{ID: id, Label: f.t(name + "." + id)})
+		}
+	}
+	switch name {
+	case "menu":
+		add("change", "key", "check", "restore", "quit")
+	case "restore":
+		add("yes", "no")
+		s.Cursor = 1
+	case "use":
+		step(1, "use")
+		add("daily", "complex", "frontend", "budget", "self")
+		for j, o := range s.Options {
+			if o.ID == f.use {
+				s.Cursor = j
+			}
+		}
+	case "groups":
+		step(2, "groups")
+		s.Kind = Pick
+		best := f.best()
+		for j, g := range gateway.Groups {
+			o := Option{ID: string(g), Label: f.groupName(g), Side: client.For(g).Name, On: slices.Contains(f.groups, g), Hint: f.t("groups." + string(g))}
+			if g == best {
+				o.Tag = f.t("recommended")
+				s.Cursor = j
+			}
+			if price, ok := f.catalog.Prices[g]; ok {
+				o.Hint += "\n" + f.t("groups.price", "model", price.Model, "input", dollars(price.Input), "output", dollars(price.Output))
+			}
+			if f.catalog.SoldOut(g) {
+				o.Tag = f.t("restock")
+				o.Hint += "\n" + f.t("restock.note")
+			}
+			s.Options = append(s.Options, o)
+		}
+	case "account":
+		step(3, "key")
+		s.Title = f.t("account.title", "group", f.groupName(p.group))
+		// A key is tied to one group: the saved key of the other Claude group
+		// would go on being billed there.
+		other := slices.ContainsFunc(f.configured(), func(g gateway.Group) bool { return g != p.group && client.For(g) == p.client })
+		if saved := p.client.SavedKey(f.System); saved != "" && !other {
+			s.Options = append(s.Options, Option{ID: "saved", Label: f.t("account.saved", "key", store.Mask(saved))})
+		}
+		add("paste", "create")
+		if i == 0 && len(s.Options) == 2 {
+			add("register")
+		}
+	case "key":
+		step(3, "key")
+		s.Kind = Secret
+		s.Title = f.t("key.title", "group", f.groupName(p.group))
+		if f.opened != "" {
+			s.Text = f.t("key.opened", "group", f.groupName(p.group), "url", strings.TrimSuffix(f.opened, "&utm_campaign=setup"))
+		}
+	case "model":
+		step(4, "model")
+		s.Title = f.t("model.title", "client", p.client.Name)
+		suggest, usual := "", f.catalog.Default[p.group] // "" follows the client
+		if p.client == &client.Codex {
+			s.Text, s.Warn = f.t("model.codex"), f.t("model.sessions")
+			newest, ok := gateway.Newest("sol", p.models)
+			if !ok {
+				newest = p.models[0]
+			}
+			suggest, usual = newest.ID, newest.ID
+		} else {
+			s.Options = append(s.Options, Option{ID: "", Label: f.t("model.default", "client", p.client.Name)})
+		}
+		soldOut := f.catalog.SoldOut(p.group)
+		switch {
+		case soldOut:
+			s.Text += "\n" + f.t("restock.note")
+		case f.catalog.Out(p.group, usual):
+			suggest = f.catalog.Suggest(p.group, p.models)
+			s.Text += "\n" + f.t("model.out", "model", usual)
+		}
+		for _, m := range p.models {
+			s.Options = append(s.Options, Option{ID: m.ID, Label: m.ID})
+		}
+		for j := range s.Options {
+			o := &s.Options[j]
+			model := o.ID
+			if model == "" {
+				model = usual
+			}
+			if o.ID == suggest {
+				s.Cursor = j
+			}
+			if f.catalog.Out(p.group, model) {
+				o.Tag = f.t("restock")
+			} else if o.ID == suggest && !soldOut {
+				o.Tag = f.t("recommended")
+			}
+		}
+		for j, o := range s.Options {
+			if o.ID == p.setup.Model && o.ID != "" {
+				s.Cursor = j
+			}
+		}
+	case "perm":
+		step(4, "model")
+		if f.System.IsRoot {
+			s.Warn = f.t("perm.root")
+			add("ask")
+			break
+		}
+		add("skip", "ask")
+		s.Options[0].Tag = f.t("recommended")
+		s.Options[0].Hint, s.Options[1].Hint = f.t("perm.skip.hint"), f.t("perm.ask.hint")
+		if !f.skip {
+			s.Cursor = 1
+		}
+	case "env":
+		step(4, "model")
+		for _, c := range f.env {
+			where := c.File
+			if where == "" {
+				where = f.t("env.windows")
+			}
+			s.Rows = append(s.Rows, c.Name+"  "+f.short(where))
+		}
+		add("off", "keep")
+	case "review":
+		step(5, "review")
+		rows, err := f.review()
+		s.Rows = rows
+		if err != nil {
+			s.Fail = f.t("review.broken", "error", err.Error())
+			add("back")
+			break
+		}
+		if !slices.ContainsFunc(f.parts, func(p *part) bool { return f.waiting(p) == "" }) {
+			add("write", "back") // a trial could only fail
+			break
+		}
+		add("try", "write", "back")
+		s.Options[0].Hint = f.t("review.try.hint")
+	case "done":
+		s.Kind = Finish
+		s.Title, s.Text, s.Rows = "", "", f.result
+	}
+	return s
+}
+
+func dollars(v float64) string {
+	return "$" + strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.2f", v), "0"), ".")
+}
+
+// short writes a path the way people type it.
+func (f *Flow) short(path string) string {
+	if rest, ok := strings.CutPrefix(path, f.System.Home); ok {
+		return "~" + rest
+	}
+	return path
+}
+
+// Toggle ticks or unticks a group. Both Claude groups configure Claude Code, so
+// only one of them can be chosen.
+func (f *Flow) Toggle(id string) {
+	g := gateway.Group(id)
+	if i := slices.Index(f.groups, g); i >= 0 {
+		f.groups = slices.Delete(f.groups, i, i+1)
+		return
+	}
+	f.groups = slices.DeleteFunc(f.groups, func(x gateway.Group) bool { return client.For(x) == client.For(g) })
+	f.groups = append(f.groups, g)
+}
+
+// Submit takes the answer to the current screen: the chosen option's ID, or
+// the pasted text.
+func (f *Flow) Submit(answer string) *Job {
+	name, i, p := f.at()
+	f.fail = ""
+	switch name {
+	case "menu":
+		switch answer {
+		case "change":
+			return f.goTo("use")
+		case "key":
+			f.begin()
+			return f.goTo("account:0")
+		case "check":
+			return f.check()
+		case "restore":
+			return f.goTo("restore")
+		}
+	case "restore":
+		if answer == "yes" {
+			return f.restore()
+		}
+		f.Back()
+	case "use":
+		if answer != f.use {
+			f.use = answer
+			if best := f.best(); best != "" {
+				f.groups = []gateway.Group{best}
+			}
+		}
+		return f.goTo("groups")
+	case "groups":
+		if len(f.groups) == 0 {
+			f.fail = f.t("groups.none")
+			return nil
+		}
+		f.begin()
+		return f.goTo("account:0")
+	case "account":
+		f.opened = ""
+		switch answer {
+		case "saved":
+			return f.verify(p, p.client.SavedKey(f.System))
+		case "create":
+			f.opened = keysURL
+		case "register":
+			f.opened = registerURL
+		}
+		if f.opened != "" {
+			f.Open(f.opened)
+		}
+		return f.goTo(fmt.Sprintf("key:%d", i))
+	case "key":
+		answer = strings.TrimSpace(answer)
+		if len(answer) < 16 || strings.ContainsAny(answer, " \t\r\n\"'") {
+			f.fail = f.t("key.shape")
+			return nil
+		}
+		return f.verify(p, answer)
+	case "model":
+		p.setup.Model = answer
+		if i+1 < len(f.parts) {
+			return f.goTo(fmt.Sprintf("account:%d", i+1))
+		}
+		if slices.ContainsFunc(f.parts, func(p *part) bool { return p.client == &client.ClaudeCode }) {
+			return f.goTo("perm")
+		}
+		return f.afterPermissions()
+	case "perm":
+		f.skip = answer == "skip"
+		return f.afterPermissions()
+	case "env":
+		f.envOff = answer == "off"
+		return f.goTo("review")
+	case "review":
+		switch answer {
+		case "back":
+			f.Back()
+		case "try", "write":
+			return f.install(0, answer == "try")
+		}
+	}
+	return nil
+}
+
+// begin lines up one part per chosen group, in display order.
+func (f *Flow) begin() {
+	f.parts = nil
+	for _, g := range gateway.Groups {
+		if slices.Contains(f.groups, g) {
+			f.parts = append(f.parts, &part{group: g, client: client.For(g), setup: client.Setup{Group: g}})
+		}
+	}
+}
+
+// verify asks the gateway for the key's models, which also shows whether the
+// key belongs to the chosen group.
+func (f *Flow) verify(p *part, key string) *Job {
+	catalog := f.catalog
+	return &Job{Label: f.t("key.checking"), Run: func(ctx context.Context) func() *Job {
+		all, err := f.Gateway.Models(ctx, key)
+		if err == nil && catalog.Stock == nil {
+			catalog, _ = f.Gateway.Catalog(ctx) // without it, only Detect judges the key
+		}
+		return func() *Job {
+			if errors.Is(err, gateway.ErrKey) {
+				f.fail = f.t("key.denied")
+				return nil
+			}
+			if err != nil {
+				f.fail = f.t("key.offline", "error", strings.ReplaceAll(err.Error(), key, store.Mask(key)))
+				return nil
+			}
+			f.catalog = catalog
+			models := gateway.ForGroup(p.group, all)
+			owner, known := catalog.Owner(all)
+			if len(models) == 0 || known && owner != p.group {
+				f.fail = f.t("key.group", "group", f.groupName(p.group))
+				g, ok := owner, known
+				if !ok {
+					g, ok = gateway.Detect(all)
+				}
+				if ok {
+					f.fail = f.t("key.other", "other", f.groupName(g), "group", f.groupName(p.group))
+				}
+				return nil
+			}
+			p.setup.Key, p.models = key, models
+			return f.goTo("model:" + fmt.Sprint(slices.Index(f.parts, p)))
+		}
+	}}
+}
+
+func (f *Flow) afterPermissions() *Job {
+	f.env = nil
+	for _, p := range f.parts {
+		f.env = append(f.env, p.client.Conflicts(f.System)...)
+	}
+	if len(f.env) > 0 {
+		return f.goTo("env")
+	}
+	return f.goTo("review")
+}
+
+func (f *Flow) changes() []store.Change {
+	var out []store.Change
+	for _, p := range f.parts {
+		p.setup.SkipPermissions = f.skip && !f.System.IsRoot
+		out = append(out, p.client.Changes(f.System, p.setup)...)
+	}
+	if f.envOff {
+		out = append(out, client.Disable(f.env)...)
+	}
+	return out
+}
+
+// review lists what is about to happen, file by file.
+func (f *Flow) review() ([]string, error) {
+	var rows []string
+	for _, p := range f.parts {
+		_, found := p.client.Find(f.System)
+		if p.missing = !found; p.missing {
+			shown, _ := p.client.InstallCommand(f.System)
+			rows = append(rows, f.t("review.install", "client", p.client.Name), "  "+shown, "")
+		}
+	}
+	diffs, err := f.Store.Preview(f.changes())
+	if err != nil {
+		return rows, err
+	}
+	last := ""
+	for _, d := range diffs {
+		if d.Path != last {
+			if last != "" {
+				rows = append(rows, "")
+			}
+			rows = append(rows, f.short(d.Path))
+			last = d.Path
+		}
+		switch {
+		case d.Format == store.Raw:
+			rows = append(rows, "  + "+f.t("review.keyfile", "key", d.New))
+		case d.Format == store.Shell:
+			rows = append(rows, "  - "+d.Old)
+		case d.Removed:
+			rows = append(rows, "  - "+strings.TrimPrefix(d.Key, "env.")+" = "+d.Old)
+		case strings.HasPrefix(d.Key, "["):
+			rows = append(rows, "  + "+d.Key)
+		default:
+			rows = append(rows, "  + "+strings.TrimPrefix(d.Key, "env.")+" = "+d.New)
+		}
+	}
+	if len(diffs) == 0 {
+		return append(rows, f.t("review.same")), nil
+	}
+	return append(rows, "", f.t("review.backup", "dir", f.short(f.System.State)+"/backups")), nil
+}
+
+// install runs the missing clients' own installers one after another, then
+// writes the settings.
+func (f *Flow) install(i int, try bool) *Job {
+	for ; i < len(f.parts); i++ {
+		p := f.parts[i]
+		if !p.missing {
+			continue
+		}
+		_, cmd := p.client.InstallCommand(f.System)
+		return &Job{Label: f.t("install.running", "client", p.client.Name), Cmd: cmd, After: func(err error) *Job {
+			if _, found := p.client.Find(f.System); found {
+				p.missing = false
+			} else if err != nil {
+				f.fail = f.t("install.failed", "client", p.client.Name, "error", err.Error())
+				return nil
+			}
+			return f.install(i+1, try)
+		}}
+	}
+	return f.apply(try)
+}
+
+// notes remembers the answers for the next run. Clients set up earlier and not
+// touched this time still count.
+func (f *Flow) notes() map[string]string {
+	earlier := f.configured()
+	var groups []string
+	for _, g := range gateway.Groups {
+		now := slices.ContainsFunc(f.parts, func(p *part) bool { return p.group == g })
+		replaced := slices.ContainsFunc(f.parts, func(p *part) bool { return p.client == client.For(g) })
+		if now || !replaced && slices.Contains(earlier, g) {
+			groups = append(groups, string(g))
+		}
+	}
+	permissions := "skip"
+	if !f.skip {
+		permissions = "ask"
+	}
+	return map[string]string{"groups": strings.Join(groups, " "), "permissions": permissions}
+}
+
+func (f *Flow) apply(try bool) *Job {
+	changes, notes := f.changes(), f.notes()
+	return &Job{Label: f.t("apply.writing"), Run: func(context.Context) func() *Job {
+		err := f.Store.Apply(changes, notes)
+		return func() *Job {
+			if err != nil {
+				f.fail = f.notWritten(err)
+				return nil
+			}
+			if try {
+				return f.try()
+			}
+			f.finish()
+			return nil
+		}
+	}}
+}
+
+// notWritten explains a failed Apply, which normally leaves every file as it was.
+func (f *Flow) notWritten(err error) string {
+	if errors.Is(err, store.ErrNotUndone) {
+		return f.t("apply.partly", "command", f.self(), "error", err.Error())
+	}
+	return f.t("apply.failed", "error", err.Error())
+}
+
+// try sends one short request through every client. An account that may only
+// call Fable so far is refused Claude Code's default model; if Fable answers,
+// the settings are rewritten to use it.
+func (f *Flow) try() *Job {
+	noKey := f.t("try.nokey")
+	return &Job{Label: f.t("try.running"), Run: func(ctx context.Context) func() *Job {
+		trials := make([]client.Trial, len(f.parts))
+		fable := make([]string, len(f.parts))
+		var wait sync.WaitGroup
+		for i, p := range f.parts {
+			if p.setup.Key == "" {
+				// The client is set up for something else by now.
+				trials[i] = client.Trial{Output: noKey}
+				continue
+			}
+			if f.waiting(p) != "" {
+				continue // a request could only be refused
+			}
+			wait.Go(func() {
+				trials[i] = p.client.Try(ctx, f.System, "")
+				newest, ok := gateway.Newest("fable", p.models)
+				if p.client != &client.ClaudeCode || !ok || !trials[i].PaymentRequired() {
+					return
+				}
+				if again := p.client.Try(ctx, f.System, newest.ID); again.OK {
+					trials[i], fable[i] = again, newest.ID
+				}
+			})
+		}
+		wait.Wait()
+		return func() *Job {
+			rewrite := false
+			for i, p := range f.parts {
+				if p.setup.Key == "" || f.waiting(p) == "" {
+					p.trial = &trials[i]
+				}
+				if fable[i] != "" {
+					p.setup.Model, p.setup.Fable, rewrite = fable[i], true, true
+				}
+			}
+			if rewrite {
+				if err := f.Store.Apply(f.changes(), f.notes()); err != nil {
+					f.fail = f.notWritten(err)
+					return nil
+				}
+			}
+			f.finish()
+			return nil
+		}
+	}}
+}
+
+// finish writes the result screen.
+func (f *Flow) finish() {
+	f.ok = true
+	var rows, notes []string
+	for _, p := range f.parts {
+		switch {
+		case p.missing:
+			f.ok = false
+			rows = append(rows, "! "+f.t("done.missing", "client", p.client.Name))
+		case p.trial == nil:
+			rows = append(rows, "✓ "+f.t("done.written", "client", p.client.Name, "command", p.client.Command))
+			if what := f.waiting(p); what != "" {
+				rows = append(rows, "  "+f.t("done.waiting", "what", what))
+			}
+		case p.trial.OK:
+			rows = append(rows, "✓ "+f.t("done.works", "client", p.client.Name, "command", p.client.Command))
+			if p.setup.Fable {
+				rows = append(rows, "  "+f.t("done.fable", "model", p.setup.Model, "url", walletURL))
+			}
+		default:
+			f.ok = false
+			rows = append(rows, "✗ "+f.t("done.refused", "client", p.client.Name))
+			for line := range strings.Lines(p.trial.Output) {
+				if p.setup.Key != "" {
+					line = strings.ReplaceAll(line, p.setup.Key, store.Mask(p.setup.Key))
+				}
+				rows = append(rows, "  "+strings.TrimSpace(line))
+			}
+			if p.trial.PaymentRequired() {
+				rows = append(rows, "  "+f.t("done.credit", "url", walletURL))
+			}
+			if p.trial.Unavailable() {
+				rows = append(rows, "  "+f.t("done.busy"))
+			}
+			if p.trial.TimedOut {
+				rows = append(rows, "  "+f.t("done.slow", "check", f.t("menu.check")))
+			}
+		}
+		if path, found := p.client.Find(f.System); found && !p.client.OnPath() {
+			rows = append(rows, "  "+f.t("done.path", "command", p.client.Command, "path", f.short(path)))
+		}
+		if p.client == &client.ClaudeCode && p.setup.SkipPermissions {
+			notes = append(notes, f.t("done.bypass"))
+		}
+	}
+	title := f.t("done.ok")
+	if !f.ok {
+		title = f.t("done.partly")
+	}
+	notes = append(notes, f.t("done.restart"), f.t("done.again", "command", f.self()), f.t("done.usage", "url", usageURL))
+	if !f.ok {
+		notes = append(notes, f.t("done.guide", "url", guideURL))
+	}
+	f.result = append(append([]string{title, ""}, append(rows, "")...), notes...)
+	f.screen, f.history = "done", nil
+}
+
+// self is how to start this program from the current terminal.
+func (f *Flow) self() string {
+	if _, err := exec.LookPath("lingqu"); err != nil {
+		if path, err := os.Executable(); err == nil {
+			return f.short(path)
+		}
+	}
+	return "lingqu"
+}
+
+// check tries the clients set up earlier with the settings they have now.
+func (f *Flow) check() *Job {
+	f.begin()
+	for _, p := range f.parts {
+		_, found := p.client.Find(f.System)
+		p.missing = !found
+		p.setup.Key = p.client.SavedKey(f.System)
+	}
+	return f.try()
+}
+
+func (f *Flow) restore() *Job {
+	return &Job{Label: f.t("restore.running"), Run: func(context.Context) func() *Job {
+		report, err := f.Store.Restore()
+		return func() *Job {
+			f.ok = err == nil
+			f.result = []string{f.t("restored.ok"), ""}
+			if err != nil {
+				f.result = []string{f.t("restored.partly"), "", "✗ " + err.Error()}
+			}
+			for _, r := range report {
+				f.result = append(f.result, "✓ "+f.short(r.Path))
+				if len(r.Kept) > 0 {
+					f.result = append(f.result, "  "+f.t("restored.kept", "keys", strings.Join(r.Kept, ", ")))
+				}
+				if r.Backup != "" {
+					f.result = append(f.result, "  "+f.t("restored.backup", "path", f.short(r.Backup)))
+				}
+			}
+			f.result = append(f.result, "", f.t("done.restart"))
+			f.screen, f.history = "done", nil
+			return nil
+		}
+	}}
+}

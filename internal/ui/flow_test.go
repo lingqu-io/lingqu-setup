@@ -75,7 +75,13 @@ func newRig(t *testing.T, locked bool) *rig {
 		}
 	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	system := client.System{OS: "linux", Home: r.home, State: filepath.Join(r.home, "state"), Env: func(string) string { return "" }}
+	system := client.System{OS: "linux", Home: r.home, State: filepath.Join(r.home, "state"), Program: filepath.Join(r.home, ".local", "bin", "lingqu"), Env: func(string) string { return "" }}
+	if err := os.MkdirAll(filepath.Dir(system.Program), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(system.Program, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	r.Flow = NewFlow(system, &gateway.Client{API: srv.URL, Site: srv.URL, HTTP: srv.Client()}, func(url string) bool { r.opened = append(r.opened, url); return true }, "zh")
 	return r
 }
@@ -171,6 +177,61 @@ func TestWholeWizardThenRestore(t *testing.T) {
 }
 
 func (r *rig) t2(key string) string { return r.Flow.t(key) }
+
+func (r *rig) exists(path string) bool {
+	_, err := os.Stat(filepath.Join(r.home, path))
+	return err == nil
+}
+
+func TestUninstall(t *testing.T) {
+	r := newRig(t, false)
+	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
+		r.answer(a[0], a[1])
+	}
+	// Somebody else's files in the same folder are not ours to delete.
+	if err := os.WriteFile(filepath.Join(r.home, "state", "other.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(r.home, ".claude", "settings.json")
+
+	// Only the program can restore the settings, so it outlives a failure.
+	if err := os.Chmod(settings, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	r.StartUninstall()
+	if s := r.Screen(); r.Prices() != nil || r.Back() || !strings.Contains(s.Text, "~/.local/bin/lingqu") || s.Options[1].ID != "quit" {
+		t.Errorf("screen = %+v", s)
+	}
+	r.answer("uninstall", "yes")
+	if r.ok || !r.exists(".local/bin/lingqu") || !r.exists("state/state.json") || !strings.Contains(r.Summary(), " uninstall") {
+		t.Fatalf("after a failed restore:\n%s", r.Summary())
+	}
+
+	if err := os.Chmod(settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	r.StartUninstall()
+	r.answer("uninstall", "yes")
+	if !r.ok || r.exists(".local/bin/lingqu") || r.exists(".claude/settings.json") || r.exists("state/state.json") || r.exists("state/backups") || !r.exists("state/other.txt") {
+		t.Errorf("summary:\n%s", r.Summary())
+	}
+}
+
+func TestUninstallWithNothingToRestore(t *testing.T) {
+	r := newRig(t, false)
+	r.StartUninstall()
+	r.answer("uninstall", "yes")
+	if !r.ok || r.exists(".local/bin/lingqu") || strings.Contains(r.Summary(), r.t2("restored.ok")) {
+		t.Errorf("summary:\n%s", r.Summary())
+	}
+	r.StartUninstall()
+	r.answer("uninstall", "yes") // there is no file to delete any more
+	if r.ok || !strings.Contains(r.Summary(), "✗") {
+		t.Errorf("summary:\n%s", r.Summary())
+	}
+}
 
 // Setting up a second client later must not make the menu forget the first.
 func TestLaterRunsRememberEarlierClients(t *testing.T) {
@@ -381,8 +442,8 @@ func TestLanguagesMatch(t *testing.T) {
 			}
 		}
 	}
-	used := regexp.MustCompile(`\bt\("([a-z.]+)"`)
-	for _, file := range []string{"flow.go", "tui.go", "plain.go"} {
+	used := regexp.MustCompile(`\b(?:t|say|fail)\("([a-z.]+)"`)
+	for _, file := range []string{"flow.go", "tui.go", "plain.go", "update.go"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -439,6 +500,12 @@ func TestScreensFit(t *testing.T) {
 				r.answer(a[0], a[1])
 				m.enter()
 			}
+			check()
+			r.StartUninstall()
+			m.enter()
+			check()
+			r.answer("uninstall", "yes")
+			m.enter()
 			check()
 		}
 	}

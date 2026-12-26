@@ -1,3 +1,10 @@
+<a href="https://lingqu.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=setup">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/banner/en-dark.svg">
+    <img src=".github/banner/en-light.svg" width="100%" alt="Lingqu, a genuine Claude gateway. Claude, GPT and Gemini carry their makers' original signatures, which you can verify yourself. Works with Claude Code, Codex and Antigravity CLI.">
+  </picture>
+</a>
+
 # Lingqu setup
 
 [中文](README.md) · [Русский](README.ru.md)
@@ -43,6 +50,8 @@ Run `lingqu` again at any time to change the group, model or key, check the setu
 |---|---|
 | `lingqu` | Open the wizard |
 | `lingqu restore` | Go back to the settings you had before Lingqu |
+| `lingqu update` | Update the wizard |
+| `lingqu uninstall` | Restore those settings, then delete the wizard |
 | `lingqu --plain` | Ask plain questions without the full-screen interface, for screen readers |
 | `lingqu version` | Print the version |
 | `lingqu license` | Print the license and the third-party notices |
@@ -74,20 +83,34 @@ Claude Code always asks when it runs as root. Antigravity CLI is set to ask you 
 - Your key stays on your computer and is sent only to `api.lingqu.io`.
 - If your terminal sets `ANTHROPIC_API_KEY`, Claude Code sends it along. The wizard writes an empty value for it in Claude Code's settings.
 - The install script downloads the program from this repository's GitHub release page. It contains the SHA-256 of every file and installs nothing that does not match.
+- `lingqu update` reads the same install script from `lingqu.io` and runs it only if there is a newer version, so the download and the check are the same as when you installed.
 - GitHub Actions builds the programs on the release page in this repository. You can check the installed one yourself:
 
   ```sh
   gh attestation verify ~/.local/bin/lingqu --repo lingqu-io/lingqu-setup
   ```
 
+## Update
+
+```sh
+lingqu update
+```
+
+This replaces only the wizard itself and leaves your settings alone. If there is no newer version, nothing changes. On Windows the old program is moved to the temporary folder and deleted the next time you update or uninstall.
+
+Version 1.0.0 does not have this command. To update it, run the install command at the top again.
+
 ## Uninstall
 
 ```sh
-lingqu restore
-rm ~/.local/bin/lingqu
+lingqu uninstall
 ```
 
-On Windows, delete `%USERPROFILE%\.local\bin\lingqu.exe`.
+Once you confirm, the wizard goes back to the settings you had before Lingqu and then deletes itself. The clients are not uninstalled. If a file cannot be restored, the wizard says why and stays installed, so you can fix the problem and run the command again.
+
+Windows cannot delete a running program, so there the program is moved to the temporary folder. The wizard shows where it is, and you can delete it at any time.
+
+Version 1.0.0 does not have this command. Run `lingqu restore`, then delete `~/.local/bin/lingqu`, or `%USERPROFILE%\.local\bin\lingqu.exe` on Windows.
 
 The `~/.local/bin` entry that the install script added to PATH stays, because the clients' own installers use that folder too. If you don't need it, remove it from your shell startup file or from the user Path on Windows.
 
@@ -122,7 +145,7 @@ Please report it privately through [Report a vulnerability](https://github.com/l
 
 This project connects to Lingqu only. Lingqu is not affiliated with Anthropic, OpenAI or Google. Claude Code, Codex and Antigravity are products of their respective companies.
 
-If something doesn't work, see the [guide](https://lingqu.io/guide).
+If something doesn't work, see the [guide](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup).
 
 ## License
 

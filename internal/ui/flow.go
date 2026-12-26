@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -136,6 +135,10 @@ func (f *Flow) StartRestore() bool {
 	return true
 }
 
+// StartUninstall opens the wizard at the uninstall question. There is nothing
+// to go back to: declining ends the program.
+func (f *Flow) StartUninstall() { f.history, f.screen = nil, "uninstall" }
+
 func (f *Flow) t(key string, args ...any) string { return translate(f.lang, key, args...) }
 
 // NextLanguage switches the interface language.
@@ -144,8 +147,11 @@ func (f *Flow) NextLanguage() {
 }
 
 // Prices loads the public price list in the background. Without it the group
-// screen simply shows no prices.
+// screen simply shows no prices. Uninstalling needs none, nor the network.
 func (f *Flow) Prices() *Job {
+	if f.screen == "uninstall" {
+		return nil
+	}
 	return &Job{Run: func(ctx context.Context) func() *Job {
 		catalog, err := f.Gateway.Catalog(ctx)
 		return func() *Job {
@@ -251,6 +257,9 @@ func (f *Flow) Screen() Screen {
 	case "restore":
 		add("yes", "no")
 		s.Cursor = 1
+	case "uninstall":
+		s.Text = f.t("uninstall.text", "path", f.short(f.System.Program))
+		add("yes", "quit")
 	case "use":
 		step(1, "use")
 		add("daily", "complex", "frontend", "budget", "self")
@@ -435,6 +444,8 @@ func (f *Flow) Submit(answer string) *Job {
 			return f.restore()
 		}
 		f.Back()
+	case "uninstall":
+		return f.uninstall()
 	case "use":
 		if answer != f.use {
 			f.use = answer
@@ -789,9 +800,7 @@ func (f *Flow) finish() {
 // self is how to start this program from the current terminal.
 func (f *Flow) self() string {
 	if _, err := exec.LookPath("lingqu"); err != nil {
-		if path, err := os.Executable(); err == nil {
-			return f.short(path)
-		}
+		return f.short(f.System.Program)
 	}
 	return "lingqu"
 }
@@ -812,20 +821,64 @@ func (f *Flow) restore() *Job {
 		report, err := f.Store.Restore()
 		return func() *Job {
 			f.ok = err == nil
-			f.result = []string{f.t("restored.ok"), ""}
-			if err != nil {
-				f.result = []string{f.t("restored.partly"), "", "✗ " + err.Error()}
+			f.result = append(f.restored(report, err), "", f.t("done.restart"))
+			f.screen, f.history = "done", nil
+			return nil
+		}
+	}}
+}
+
+// restored lists what happened to each file.
+func (f *Flow) restored(report []store.Restored, err error) []string {
+	rows := []string{f.t("restored.ok"), ""}
+	if err != nil {
+		rows = []string{f.t("restored.partly"), "", "✗ " + err.Error()}
+	}
+	for _, r := range report {
+		rows = append(rows, "✓ "+f.short(r.Path))
+		if len(r.Kept) > 0 {
+			rows = append(rows, "  "+f.t("restored.kept", "keys", strings.Join(r.Kept, ", ")))
+		}
+		if r.Backup != "" {
+			rows = append(rows, "  "+f.t("restored.backup", "path", f.short(r.Backup)))
+		}
+	}
+	return rows
+}
+
+// uninstall restores the settings and then deletes this program. If a file
+// could not be restored the program stays, because only it can try again.
+func (f *Flow) uninstall() *Job {
+	return &Job{Label: f.t("uninstall.running"), Run: func(context.Context) func() *Job {
+		report, failed := f.Store.Restore()
+		var left string
+		var stuck error
+		if failed == nil {
+			left, stuck = store.RemoveProgram(f.System.Program)
+		}
+		return func() *Job {
+			f.ok = failed == nil && stuck == nil
+			f.result = []string{f.t("uninstalled.ok"), ""}
+			if !f.ok {
+				f.result = []string{f.t("uninstalled.partly"), ""}
 			}
-			for _, r := range report {
-				f.result = append(f.result, "✓ "+f.short(r.Path))
-				if len(r.Kept) > 0 {
-					f.result = append(f.result, "  "+f.t("restored.kept", "keys", strings.Join(r.Kept, ", ")))
-				}
-				if r.Backup != "" {
-					f.result = append(f.result, "  "+f.t("restored.backup", "path", f.short(r.Backup)))
-				}
+			changed := len(report) > 0 || failed != nil
+			if changed {
+				f.result = append(append(f.result, f.restored(report, failed)...), "")
 			}
-			f.result = append(f.result, "", f.t("done.restart"))
+			switch {
+			case failed != nil:
+				f.result = append(f.result, f.t("uninstalled.again", "command", f.self()))
+			case stuck != nil:
+				f.result = append(f.result, "✗ "+f.t("uninstalled.stuck", "error", stuck.Error()))
+			case left != "":
+				f.result = append(f.result, "✓ "+f.t("uninstalled.moved", "path", f.short(left)))
+			default:
+				f.result = append(f.result, "✓ "+f.t("uninstalled.deleted", "path", f.short(f.System.Program)))
+			}
+			if changed {
+				f.result = append(f.result, "", f.t("done.restart"))
+			}
 			f.screen, f.history = "done", nil
 			return nil
 		}

@@ -18,11 +18,12 @@ import (
 
 // System is the machine the wizard runs on. Tests substitute their own.
 type System struct {
-	OS     string // runtime.GOOS
-	Home   string
-	State  string // this program's own folder
-	Env    func(string) string
-	IsRoot bool
+	OS      string // runtime.GOOS
+	Home    string
+	State   string // this program's own folder
+	Program string // this program's file
+	Env     func(string) string
+	IsRoot  bool
 }
 
 // ThisSystem describes the current machine.
@@ -31,7 +32,11 @@ func ThisSystem() (System, error) {
 	if err != nil {
 		return System{}, err
 	}
-	s := System{OS: runtime.GOOS, Home: home, State: filepath.Join(home, ".config", "lingqu"), Env: os.Getenv, IsRoot: os.Geteuid() == 0}
+	program, err := os.Executable()
+	if err != nil {
+		program = filepath.Join(home, ".local", "bin", "lingqu") // where the install script puts it
+	}
+	s := System{OS: runtime.GOOS, Home: home, State: filepath.Join(home, ".config", "lingqu"), Program: program, Env: os.Getenv, IsRoot: os.Geteuid() == 0}
 	if s.OS == "windows" {
 		s.IsRoot = false
 		if dir := os.Getenv("APPDATA"); dir != "" {

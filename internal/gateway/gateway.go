@@ -68,11 +68,19 @@ type Client struct {
 const maxBody = 8 << 20
 
 func (c *Client) get(ctx context.Context, url, key string, out any) error {
+	body, err := c.fetch(ctx, url, key)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, out)
+}
+
+func (c *Client) fetch(ctx context.Context, url, key string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "lingqu-setup/"+c.Version)
 	if key != "" {
@@ -84,20 +92,37 @@ func (c *Client) get(ctx context.Context, url, key string, out any) error {
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if res.StatusCode == http.StatusUnauthorized {
-		return ErrKey
+		return nil, ErrKey
 	}
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d", res.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
 	}
-	return json.Unmarshal(body, out)
+	return body, nil
+}
+
+// release is the line of the install scripts that names the version.
+var release = regexp.MustCompile(`(?m)^\s*\$?version ?= ?'(\d+\.\d+\.\d+)'`)
+
+// Installer fetches an install script from the website, setup.sh or setup.ps1,
+// and reads which version it installs.
+func (c *Client) Installer(ctx context.Context, name string) (script []byte, version string, err error) {
+	script, err = c.fetch(ctx, c.Site+"/"+name, "")
+	if err != nil {
+		return nil, "", err
+	}
+	found := release.FindSubmatch(script)
+	if found == nil {
+		return nil, "", fmt.Errorf("%s names no version", name)
+	}
+	return script, string(found[1]), nil
 }
 
 // Models lists what the key can use.

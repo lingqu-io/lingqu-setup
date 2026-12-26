@@ -1,3 +1,10 @@
+<a href="https://lingqu.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=setup">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/banner/zh-dark.svg">
+    <img src=".github/banner/zh-light.svg" width="100%" alt="灵渠，真 Claude 网关。Claude、GPT、Gemini 带官方原厂签名，可自行验证。支持 Claude Code、Codex 和 Antigravity CLI。">
+  </picture>
+</a>
+
 # 灵渠接入向导
 
 [English](README.en.md) · [Русский](README.ru.md)
@@ -43,6 +50,8 @@ irm https://lingqu.io/setup.ps1 | iex
 |---|---|
 | `lingqu` | 打开向导 |
 | `lingqu restore` | 恢复到使用灵渠之前的配置 |
+| `lingqu update` | 更新向导 |
+| `lingqu uninstall` | 恢复配置，再删除向导 |
 | `lingqu --plain` | 逐条问答，不用全屏界面，适合读屏软件 |
 | `lingqu version` | 显示版本 |
 | `lingqu license` | 显示许可协议和第三方组件的声明 |
@@ -74,20 +83,34 @@ irm https://lingqu.io/setup.ps1 | iex
 - 密钥只保存在你的电脑上，只发给 `api.lingqu.io`。
 - 终端里如果设了 `ANTHROPIC_API_KEY`，Claude Code 会把它一起发出去。向导在 Claude Code 的设置里把这一项写成空值。
 - 安装脚本从本仓库的 GitHub 发布页下载程序。脚本里写着每个文件的 SHA-256，对不上就不安装。
+- `lingqu update` 从 `lingqu.io` 读取同一个安装脚本，有新版本才运行它，下载和核对的方式与安装时相同。
 - 发布页上的程序由本仓库的 GitHub Actions 构建。可以自己核对装好的程序：
 
   ```sh
   gh attestation verify ~/.local/bin/lingqu --repo lingqu-io/lingqu-setup
   ```
 
+## 更新
+
+```sh
+lingqu update
+```
+
+只更换向导程序，不改你的配置。没有新版本时什么也不做。Windows 上，旧程序会移到临时文件夹，下次更新或卸载时删除。
+
+1.0.0 版没有这个命令，重新运行开头的安装命令即可更新。
+
 ## 卸载
 
 ```sh
-lingqu restore
-rm ~/.local/bin/lingqu
+lingqu uninstall
 ```
 
-Windows 上删除 `%USERPROFILE%\.local\bin\lingqu.exe`。
+确认后，向导先恢复到使用灵渠之前的配置，再删除自己。客户端不会卸载。有文件没能恢复时，向导会说明原因，程序也会留下，处理好再运行一次。
+
+Windows 不能删除正在运行的程序，所以程序会移到临时文件夹，向导会告诉你位置，可以随时删掉。
+
+1.0.0 版没有这个命令：先运行 `lingqu restore`，再删除 `~/.local/bin/lingqu`，Windows 上是 `%USERPROFILE%\.local\bin\lingqu.exe`。
 
 安装脚本加进 PATH 的 `~/.local/bin` 会留下，因为客户端自己的安装程序也用这个目录。不需要时，从终端启动文件或 Windows 的用户 Path 里删掉它。
 
@@ -122,7 +145,7 @@ cat dist/checksums.txt
 
 本项目只用于接入灵渠。灵渠与 Anthropic、OpenAI、Google 没有隶属关系，Claude Code、Codex 和 Antigravity 是各自公司的产品。
 
-使用中遇到问题，见[接入指南](https://lingqu.io/guide)。
+使用中遇到问题，见[接入指南](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup)。
 
 ## 许可
 

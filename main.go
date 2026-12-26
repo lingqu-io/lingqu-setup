@@ -33,6 +33,8 @@ const usage = `Usage:
   lingqu            set up or change Claude Code, Codex and Antigravity CLI
   lingqu --plain    the same, as numbered questions without a full-screen interface
   lingqu restore    put back the settings you had before
+  lingqu update     update this program
+  lingqu uninstall  put back the settings you had before and delete this program
   lingqu version    print the version
   lingqu license    print the license and the third-party notices
 `
@@ -45,13 +47,13 @@ func main() {
 }
 
 func run(args []string) error {
-	plain, restore := false, false
+	plain, command := false, ""
 	for _, arg := range args {
 		switch arg {
 		case "--plain":
 			plain = true
-		case "restore":
-			restore = true
+		case "restore", "update", "uninstall":
+			command = arg
 		case "version", "--version":
 			fmt.Println("lingqu", version)
 			return nil
@@ -73,9 +75,16 @@ func run(args []string) error {
 	ctx := context.Background()
 	lang := ui.MatchLanguage(locale())
 	flow := ui.NewFlow(system, &gateway.Client{API: gateway.API, Site: gateway.Site, Version: version, HTTP: http.DefaultClient}, openBrowser, lang)
-	if restore && !flow.StartRestore() {
-		fmt.Println(ui.Text(lang, "restored.nothing"))
-		return nil
+	switch command {
+	case "update":
+		return ui.RunUpdate(ctx, flow, os.Stdout)
+	case "uninstall":
+		flow.StartUninstall()
+	case "restore":
+		if !flow.StartRestore() {
+			fmt.Println(ui.Text(lang, "restored.nothing"))
+			return nil
+		}
 	}
 	if plain || os.Getenv("TERM") == "dumb" {
 		err = ui.RunPlain(ctx, flow, os.Stdin, os.Stdout)

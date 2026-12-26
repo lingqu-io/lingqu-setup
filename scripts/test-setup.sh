@@ -17,11 +17,29 @@ check() { # home, shell, startup file
 	[ "$(env -i HOME="$1" "$1/.local/bin/lingqu" version)" = "lingqu 0.0.1" ]
 	[ "$(grep -c '\.local/bin' "$1/$3")" = 1 ]
 	[ "$(ls -A "$1/.local/bin")" = lingqu ]
+	echo 1 | env -i HOME="$1" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$1/.local/bin/lingqu" --plain uninstall >"$work/out" 2>&1
+	[ -z "$(ls -A "$1/.local/bin")" ]
 }
 check "$work/zsh" /bin/zsh .zshrc
 if [ "$(uname -s)" = Darwin ]; then check "$work/bash" /bin/bash .bash_profile; else check "$work/bash" /bin/bash .bashrc; fi
 check "$work/fish" /usr/bin/fish .config/fish/conf.d/local-bin.fish
 check "$work/other" /bin/sh .profile
+
+# An older program updates itself with the script the website serves.
+home=$work/update
+mkdir -p "$home/.local/bin" "$work/site"
+cp "$work/setup.sh" "$work/site/setup.sh"
+CGO_ENABLED=0 go build -tags fakegateway -ldflags '-X main.version=0.0.0' -o "$home/.local/bin/lingqu" .
+python3 -m http.server 18990 --bind 127.0.0.1 --directory "$work/site" >"$work/server" 2>&1 &
+server=$!
+trap '{ kill "$server"; wait "$server"; } 2>/dev/null || true; rm -r "$work"' EXIT
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	if curl -fs -o /dev/null http://127.0.0.1:18990/setup.sh; then break; fi
+	sleep 0.3
+done
+env -i HOME="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin "$home/.local/bin/lingqu" update >"$work/out" 2>&1 || { cat "$work/out" >&2; exit 1; }
+[ "$(env -i HOME="$home" "$home/.local/bin/lingqu" version)" = "lingqu 0.0.1" ]
+[ "$(ls -A "$home")" = .local ] && [ "$(ls -A "$home/.local/bin")" = lingqu ]
 
 # A mention in a comment is not a PATH entry.
 mkdir "$work/comment"

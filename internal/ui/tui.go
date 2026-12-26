@@ -55,7 +55,11 @@ func RunTUI(ctx context.Context, f *Flow) error {
 }
 
 func (m *tui) Init() tea.Cmd {
-	prices := m.background(m.flow.Prices())
+	job := m.flow.Prices()
+	if job == nil {
+		return tea.RequestBackgroundColor
+	}
+	prices := m.background(job)
 	return tea.Batch(tea.RequestBackgroundColor, func() tea.Msg { return pricesMsg(prices().(doneMsg)) })
 }
 

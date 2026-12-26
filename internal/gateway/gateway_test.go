@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,25 @@ func TestForGroupAndDetect(t *testing.T) {
 	}
 	if m, ok := Newest("sol", lists[OpenAI]); !ok || m.ID != "gpt-6.2-sol" {
 		t.Errorf("newest sol = %v", m)
+	}
+}
+
+// Programs already installed read the version out of these scripts to update
+// themselves, so the line must keep its form.
+func TestInstallScriptsNameTheirVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := os.ReadFile("../../scripts" + r.URL.Path)
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(strings.ReplaceAll(string(data), "@VERSION@", "12.3.45")))
+	}))
+	defer srv.Close()
+	c := Client{Site: srv.URL, HTTP: srv.Client()}
+	for _, name := range []string{"setup.sh", "setup.ps1"} {
+		if script, version, err := c.Installer(context.Background(), name); err != nil || version != "12.3.45" || len(script) == 0 {
+			t.Errorf("%s: version %q, %v", name, version, err)
+		}
 	}
 }
 

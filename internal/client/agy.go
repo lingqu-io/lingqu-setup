@@ -17,6 +17,10 @@ var Agy = Client{
 		"sh":         "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 		"powershell": "irm https://antigravity.google/cli/install.ps1 | iex",
 	},
+	App: App{
+		Name: "Antigravity", bundles: []string{"Antigravity.app"}, id: "com.google.antigravity",
+		windows: []string{"Programs/*ntigravity/Antigravity.exe"},
+	},
 	changes: agyChanges,
 	saved: func(s System) string {
 		if store.Value(agyConfig(s), store.JSON, "gateway.url") != gateway.API {

@@ -19,7 +19,9 @@ import (
 // System is the machine the wizard runs on. Tests substitute their own.
 type System struct {
 	OS      string // runtime.GOOS
+	Arch    string // runtime.GOARCH
 	Home    string
+	Apps    string // the shared Applications folder of macOS
 	State   string // this program's own folder
 	Program string // this program's file
 	Env     func(string) string
@@ -36,7 +38,7 @@ func ThisSystem() (System, error) {
 	if err != nil {
 		program = filepath.Join(home, ".local", "bin", "lingqu") // where the install script puts it
 	}
-	s := System{OS: runtime.GOOS, Home: home, State: filepath.Join(home, ".config", "lingqu"), Program: program, Env: os.Getenv, IsRoot: os.Geteuid() == 0}
+	s := System{OS: runtime.GOOS, Arch: runtime.GOARCH, Home: home, Apps: "/Applications", State: filepath.Join(home, ".config", "lingqu"), Program: program, Env: os.Getenv, IsRoot: os.Geteuid() == 0}
 	if s.OS == "windows" {
 		s.IsRoot = false
 		if dir := os.Getenv("APPDATA"); dir != "" {
@@ -63,6 +65,8 @@ type Client struct {
 	ID, Name, Command string
 	dirs              func(System) []string // where installers put it
 	install           map[string]string     // by shell: sh, powershell
+	npm               *npmPackage           // nil: not published there
+	App               App
 	changes           func(System, Setup) []store.Change
 	saved             func(System) string // the Lingqu key in its configuration
 	try               func(model string) []string
@@ -80,7 +84,13 @@ func For(g gateway.Group) *Client {
 }
 
 // Changes lists the edits that point the client at Lingqu.
-func (c *Client) Changes(s System, setup Setup) []store.Change { return c.changes(s, setup) }
+func (c *Client) Changes(s System, setup Setup) []store.Change {
+	changes := c.changes(s, setup)
+	if c.App.Import && c.HasApp(s) {
+		changes = append(changes, importChange(s, setup))
+	}
+	return changes
+}
 
 // SavedKey returns the Lingqu key already in the client's configuration.
 func (c *Client) SavedKey(s System) string { return c.saved(s) }

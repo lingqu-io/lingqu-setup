@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lingqu-io/lingqu-setup/internal/client"
 	"github.com/lingqu-io/lingqu-setup/internal/gateway"
@@ -56,8 +57,11 @@ const Steps = 5
 type Job struct {
 	Label string
 	Run   func(context.Context) func() *Job // the returned function updates the flow
-	Cmd   *exec.Cmd
-	After func(error) *Job // for Cmd
+	// Progress, if set, replaces the label while Run is running. It is called
+	// from the interface's goroutine.
+	Progress func() string
+	Cmd      *exec.Cmd
+	After    func(error) *Job // for Cmd
 }
 
 // part is one client being set up.
@@ -67,6 +71,8 @@ type part struct {
 	setup   client.Setup
 	models  []gateway.Model
 	missing bool
+	app     bool // the desktop app is installed
+	appOnly bool // and the command is not wanted
 	trial   *client.Trial
 }
 
@@ -77,6 +83,7 @@ type Flow struct {
 	Store   store.Store
 	Gateway *gateway.Client
 	Open    func(url string) bool // opens a browser
+	Mirror  client.Mirror
 
 	lang    string
 	screen  string
@@ -88,6 +95,7 @@ type Flow struct {
 	env     []client.Conflict
 	envOff  bool
 	catalog gateway.Catalog
+	china   bool // install from the mirror
 	fail    string
 	opened  string // the page the last choice opened, for copying by hand
 	result  []string
@@ -107,7 +115,7 @@ const (
 // NewFlow starts at the menu if there is something to manage, otherwise at the
 // first question.
 func NewFlow(s client.System, g *gateway.Client, open func(string) bool, lang string) *Flow {
-	f := &Flow{System: s, Store: store.Store{Dir: s.State}, Gateway: g, Open: open, lang: lang, screen: "use", skip: !s.IsRoot, envOff: true}
+	f := &Flow{System: s, Store: store.Store{Dir: s.State}, Gateway: g, Open: open, Mirror: client.ChinaMirror, lang: lang, screen: "use", skip: !s.IsRoot, envOff: true}
 	if f.Store.Configured() {
 		f.screen = "menu"
 		f.groups = f.configured()
@@ -146,15 +154,21 @@ func (f *Flow) NextLanguage() {
 	f.lang = languages[(slices.Index(languages, f.lang)+1)%len(languages)]
 }
 
-// Prices loads the public price list in the background. Without it the group
-// screen simply shows no prices. Uninstalling needs none, nor the network.
+// Prices loads the public price list in the background, and asks whether to
+// install from the mirror. Without an answer the group screen shows no prices
+// and clients come from their vendors. Uninstalling needs neither.
 func (f *Flow) Prices() *Job {
 	if f.screen == "uninstall" {
 		return nil
 	}
 	return &Job{Run: func(ctx context.Context) func() *Job {
+		var china bool
+		var wait sync.WaitGroup
+		wait.Go(func() { china = f.Gateway.MainlandChina(ctx) })
 		catalog, err := f.Gateway.Catalog(ctx)
+		wait.Wait()
 		return func() *Job {
+			f.china = china
 			if err == nil {
 				f.catalog = catalog
 			}
@@ -310,17 +324,11 @@ func (f *Flow) Screen() Screen {
 	case "model":
 		step(4, "model")
 		s.Title = f.t("model.title", "client", p.client.Name)
-		suggest, usual := "", f.catalog.Default[p.group] // "" follows the client
+		s.Options = append(s.Options, Option{ID: "", Label: f.t("model.default", "client", p.client.Name)})
 		if p.client == &client.Codex {
 			s.Text, s.Warn = f.t("model.codex"), f.t("model.sessions")
-			newest, ok := gateway.Newest("sol", p.models)
-			if !ok {
-				newest = p.models[0]
-			}
-			suggest, usual = newest.ID, newest.ID
-		} else {
-			s.Options = append(s.Options, Option{ID: "", Label: f.t("model.default", "client", p.client.Name)})
 		}
+		suggest, usual := "", f.catalog.Default[p.group] // "" follows the client
 		soldOut := f.catalog.SoldOut(p.group)
 		switch {
 		case soldOut:
@@ -352,6 +360,11 @@ func (f *Flow) Screen() Screen {
 				s.Cursor = j
 			}
 		}
+	case "app":
+		step(4, "model")
+		s.Title = f.t("app.title", "app", p.client.App.Name)
+		s.Text = f.t("app.text", "client", p.client.Name)
+		s.Options = []Option{{ID: "app", Label: f.t("app.app")}, {ID: "both", Label: f.t("app.both", "client", p.client.Name)}}
 	case "perm":
 		step(4, "model")
 		if f.System.IsRoot {
@@ -384,7 +397,7 @@ func (f *Flow) Screen() Screen {
 			add("back")
 			break
 		}
-		if !slices.ContainsFunc(f.parts, func(p *part) bool { return f.waiting(p) == "" }) {
+		if !slices.ContainsFunc(f.parts, func(p *part) bool { return f.testable(p) }) {
 			add("write", "back") // a trial could only fail
 			break
 		}
@@ -483,14 +496,14 @@ func (f *Flow) Submit(answer string) *Job {
 		}
 		return f.verify(p, answer)
 	case "model":
-		p.setup.Model = answer
-		if i+1 < len(f.parts) {
-			return f.goTo(fmt.Sprintf("account:%d", i+1))
+		p.setup.Model, p.appOnly = answer, false
+		if _, found := p.client.Find(f.System); p.app && !found {
+			return f.goTo(fmt.Sprintf("app:%d", i))
 		}
-		if slices.ContainsFunc(f.parts, func(p *part) bool { return p.client == &client.ClaudeCode }) {
-			return f.goTo("perm")
-		}
-		return f.afterPermissions()
+		return f.afterPart(i)
+	case "app":
+		p.appOnly = answer == "app"
+		return f.afterPart(i)
 	case "perm":
 		f.skip = answer == "skip"
 		return f.afterPermissions()
@@ -513,7 +526,7 @@ func (f *Flow) begin() {
 	f.parts = nil
 	for _, g := range gateway.Groups {
 		if slices.Contains(f.groups, g) {
-			f.parts = append(f.parts, &part{group: g, client: client.For(g), setup: client.Setup{Group: g}})
+			f.parts = append(f.parts, &part{group: g, client: client.For(g), setup: client.Setup{Group: g}, app: client.For(g).HasApp(f.System)})
 		}
 	}
 }
@@ -556,6 +569,17 @@ func (f *Flow) verify(p *part, key string) *Job {
 	}}
 }
 
+// afterPart goes on to the next client, or to the questions about all of them.
+func (f *Flow) afterPart(i int) *Job {
+	if i+1 < len(f.parts) {
+		return f.goTo(fmt.Sprintf("account:%d", i+1))
+	}
+	if slices.ContainsFunc(f.parts, func(p *part) bool { return p.client == &client.ClaudeCode && !p.appOnly }) {
+		return f.goTo("perm")
+	}
+	return f.afterPermissions()
+}
+
 func (f *Flow) afterPermissions() *Job {
 	f.env = nil
 	for _, p := range f.parts {
@@ -570,7 +594,7 @@ func (f *Flow) afterPermissions() *Job {
 func (f *Flow) changes() []store.Change {
 	var out []store.Change
 	for _, p := range f.parts {
-		p.setup.SkipPermissions = f.skip && !f.System.IsRoot
+		p.setup.SkipPermissions = f.skip && !f.System.IsRoot && !p.appOnly // not asked for the app
 		out = append(out, p.client.Changes(f.System, p.setup)...)
 	}
 	if f.envOff {
@@ -584,9 +608,13 @@ func (f *Flow) review() ([]string, error) {
 	var rows []string
 	for _, p := range f.parts {
 		_, found := p.client.Find(f.System)
-		if p.missing = !found; p.missing {
+		if p.missing = !found && !p.appOnly; p.missing {
 			shown, _ := p.client.InstallCommand(f.System)
-			rows = append(rows, f.t("review.install", "client", p.client.Name), "  "+shown, "")
+			text := f.t("review.install", "client", p.client.Name)
+			if f.mirrored(p.client) {
+				shown, text = f.Mirror.Source(p.client), f.t("review.mirror", "client", p.client.Name)
+			}
+			rows = append(rows, text, "  "+shown, "")
 		}
 	}
 	diffs, err := f.Store.Preview(f.changes())
@@ -600,9 +628,13 @@ func (f *Flow) review() ([]string, error) {
 				rows = append(rows, "")
 			}
 			rows = append(rows, f.short(d.Path))
+			if d.Path == client.ImportFile(f.System) {
+				rows = append(rows, "  + "+f.t("review.import", "app", client.ClaudeCode.App.Name))
+			}
 			last = d.Path
 		}
 		switch {
+		case d.Path == client.ImportFile(f.System): // one line for the whole file
 		case d.Format == store.Raw:
 			rows = append(rows, "  + "+f.t("review.keyfile", "key", d.New))
 		case d.Format == store.Shell:
@@ -621,6 +653,37 @@ func (f *Flow) review() ([]string, error) {
 	return append(rows, "", f.t("review.backup", "dir", f.short(f.System.State)+"/backups")), nil
 }
 
+// testable reports whether a request through the client can succeed: a desktop
+// app takes none from here.
+func (f *Flow) testable(p *part) bool { return !p.appOnly && f.waiting(p) == "" }
+
+// mirrored reports whether to install a client from the mirror. Only visitors
+// from mainland China do; for everyone else the vendor's installer works.
+func (f *Flow) mirrored(c *client.Client) bool { return f.china && c.Mirrored() }
+
+// fromMirror installs one client from the mirror, then goes on with next.
+func (f *Flow) fromMirror(p *part, next func() *Job) *Job {
+	label := f.t("install.running", "client", p.client.Name)
+	var done, total atomic.Int64
+	return &Job{Label: label, Progress: func() string {
+		if total.Load() <= 0 {
+			return label
+		}
+		return f.t("install.progress", "client", p.client.Name, "done", done.Load()>>20, "total", total.Load()>>20)
+	}, Run: func(ctx context.Context) func() *Job {
+		err := f.Mirror.Install(ctx, p.client, f.System, func(d, t int64) { done.Store(d); total.Store(t) })
+		return func() *Job {
+			if err != nil {
+				command, _ := p.client.InstallCommand(f.System)
+				f.fail = f.t("install.mirror", "client", p.client.Name, "error", f.Mirror.Explain(err), "command", command)
+				return nil
+			}
+			p.missing = false
+			return next()
+		}
+	}}
+}
+
 // install runs the missing clients' own installers one after another, then
 // writes the settings.
 func (f *Flow) install(i int, try bool) *Job {
@@ -628,6 +691,9 @@ func (f *Flow) install(i int, try bool) *Job {
 		p := f.parts[i]
 		if !p.missing {
 			continue
+		}
+		if f.mirrored(p.client) {
+			return f.fromMirror(p, func() *Job { return f.install(i+1, try) })
 		}
 		_, cmd := p.client.InstallCommand(f.System)
 		return &Job{Label: f.t("install.running", "client", p.client.Name), Cmd: cmd, After: func(err error) *Job {
@@ -703,7 +769,7 @@ func (f *Flow) try() *Job {
 				trials[i] = client.Trial{Output: noKey}
 				continue
 			}
-			if f.waiting(p) != "" {
+			if !f.testable(p) {
 				continue // a request could only be refused
 			}
 			wait.Go(func() {
@@ -721,7 +787,7 @@ func (f *Flow) try() *Job {
 		return func() *Job {
 			rewrite := false
 			for i, p := range f.parts {
-				if p.setup.Key == "" || f.waiting(p) == "" {
+				if p.setup.Key == "" || f.testable(p) {
 					p.trial = &trials[i]
 				}
 				if fable[i] != "" {
@@ -749,6 +815,15 @@ func (f *Flow) finish() {
 		case p.missing:
 			f.ok = false
 			rows = append(rows, "! "+f.t("done.missing", "client", p.client.Name))
+		case p.appOnly && p.trial == nil:
+			if p.client.App.Import {
+				f.ok = false // the user still has to import the file
+				break
+			}
+			rows = append(rows, "✓ "+f.t("done.app", "app", p.client.App.Name))
+			if what := f.waiting(p); what != "" {
+				rows = append(rows, "  "+f.t("done.waiting", "what", what))
+			}
 		case p.trial == nil:
 			rows = append(rows, "✓ "+f.t("done.written", "client", p.client.Name, "command", p.client.Command))
 			if what := f.waiting(p); what != "" {
@@ -778,6 +853,12 @@ func (f *Flow) finish() {
 				rows = append(rows, "  "+f.t("done.slow", "check", f.t("menu.check")))
 			}
 		}
+		if p.app && !p.appOnly && !p.client.App.Import {
+			rows = append(rows, "  "+f.t("done.shared", "app", p.client.App.Name))
+		}
+		if p.app && p.client.App.Import {
+			rows = append(rows, f.importSteps(p)...)
+		}
 		if path, found := p.client.Find(f.System); found && !p.client.OnPath() {
 			rows = append(rows, "  "+f.t("done.path", "command", p.client.Command, "path", f.short(path)))
 		}
@@ -797,6 +878,28 @@ func (f *Flow) finish() {
 	f.screen, f.history = "done", nil
 }
 
+// importSteps tells how to bring the settings into Claude, which reads them
+// from a file only when the user picks it.
+func (f *Flow) importSteps(p *part) []string {
+	path, pick := client.ImportFile(f.System), "import.pick"
+	if f.System.OS == "windows" {
+		pick = "import.pick.windows"
+	}
+	mark := "  "
+	if p.appOnly {
+		mark = "! " // nothing works before this
+	}
+	rows := []string{mark + f.t("import.title", "app", p.client.App.Name)}
+	for i, step := range []string{f.t("import.developer"), f.t("import.open"), f.t(pick, "path", path), f.t("import.apply")} {
+		rows = append(rows, fmt.Sprintf("  %d. %s", i+1, step))
+	}
+	rows = append(rows, "  "+f.t("import.mode", "app", p.client.App.Name))
+	if f.china {
+		rows = append(rows, "  "+f.t("import.china"))
+	}
+	return rows
+}
+
 // self is how to start this program from the current terminal.
 func (f *Flow) self() string {
 	if _, err := exec.LookPath("lingqu"); err != nil {
@@ -810,7 +913,8 @@ func (f *Flow) check() *Job {
 	f.begin()
 	for _, p := range f.parts {
 		_, found := p.client.Find(f.System)
-		p.missing = !found
+		p.appOnly = !found && p.app
+		p.missing = !found && !p.app
 		p.setup.Key = p.client.SavedKey(f.System)
 	}
 	return f.try()
@@ -836,6 +940,9 @@ func (f *Flow) restored(report []store.Restored, err error) []string {
 	}
 	for _, r := range report {
 		rows = append(rows, "✓ "+f.short(r.Path))
+		if r.Path == client.ImportFile(f.System) {
+			rows = append(rows, "  "+f.t("restored.import", "app", client.ClaudeCode.App.Name))
+		}
 		if len(r.Kept) > 0 {
 			rows = append(rows, "  "+f.t("restored.kept", "keys", strings.Join(r.Kept, ", ")))
 		}

@@ -121,6 +121,29 @@ func TestCodexKeepsTheKeyOutOfItsConfig(t *testing.T) {
 	}
 }
 
+func TestCodexSwitchBackToDefault(t *testing.T) {
+	const profile = "[profiles.work]\nmodel = \"profile-model\"\n"
+	const original = "model = \"previous\" # my preference\n\n" + profile
+	s, st := system(t, map[string]string{".codex/config.toml": original})
+	path := filepath.Join(s.Home, ".codex", "config.toml")
+	apply(t, s, st, &Codex, Setup{Model: "gpt-6.2-sol"})
+	if got := store.Value(path, store.TOML, "model"); got != "gpt-6.2-sol" {
+		t.Fatalf("model = %q", got)
+	}
+
+	apply(t, s, st, &Codex, Setup{})
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Count(string(data), "model =") != 1 || !strings.Contains(string(data), profile) {
+		t.Errorf("only the profile should still have a model: %s, %v", data, err)
+	}
+	if _, err := st.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != original {
+		t.Errorf("restored config = %q, %v", data, err)
+	}
+}
+
 // agy refuses to start when it does not know the mode's name.
 func TestAgyAsksBeforeActing(t *testing.T) {
 	s, st := system(t, nil)
@@ -242,5 +265,34 @@ func TestTrialOutput(t *testing.T) {
 	}
 	if trial.Output != "a\nERROR: 402 x" || !trial.PaymentRequired() || (Trial{OK: true, full: "HTTP 402"}).PaymentRequired() {
 		t.Errorf("trial = %+v", trial)
+	}
+}
+
+func TestHasApp(t *testing.T) {
+	for _, c := range []struct {
+		name, os, file, content string
+		client                  *Client
+		want                    bool
+	}{
+		{"shared folder", "darwin", "Apps/ChatGPT.app/Contents/Info.plist", "com.openai.codex", &Codex, true},
+		{"own folder", "darwin", "Applications/Antigravity.app/Contents/Info.plist", "com.google.antigravity", &Agy, true},
+		{"the older ChatGPT app", "darwin", "Apps/ChatGPT.app/Contents/Info.plist", "com.openai.chat", &Codex, false},
+		{"Store package", "windows", "Local/Packages/OpenAI.Codex_2p2nqsd0c76g0/x", "", &Codex, true},
+		{"Claude package", "windows", "Local/Packages/Claude_pzs8sxrjxfjjc/x", "", &ClaudeCode, true},
+		{"installer", "windows", "Local/Programs/antigravity/Antigravity.exe", "", &Agy, true},
+		{"another client's app", "windows", "Local/Packages/Claude_pzs8sxrjxfjjc/x", "", &Codex, false},
+		{"unknown system", "linux", "Apps/ChatGPT.app/Contents/Info.plist", "com.openai.codex", &Codex, false},
+	} {
+		s, _ := system(t, map[string]string{c.file: c.content})
+		s.OS, s.Apps = c.os, filepath.Join(s.Home, "Apps")
+		s.Env = func(name string) string {
+			if name == "LOCALAPPDATA" {
+				return filepath.Join(s.Home, "Local")
+			}
+			return ""
+		}
+		if got := c.client.HasApp(s); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }

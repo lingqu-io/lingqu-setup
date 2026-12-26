@@ -135,6 +135,9 @@ func TestPrices(t *testing.T) {
 	if got.Default[Antigravity] != "gemini-4-carbon" || !got.Out(Antigravity, "gemini-4-carbon") || got.Out(Antigravity, "gemini-9") || got.Out(OpenAI, "gpt-6.2-sol") {
 		t.Errorf("stock = %v, default = %v", got.Stock, got.Default)
 	}
+	if got.Prices[OpenAI].Model != "gpt-6.2-sol" || got.Default[OpenAI] != "" {
+		t.Errorf("Codex price = %+v, inferred default = %q", got.Prices[OpenAI], got.Default[OpenAI])
+	}
 	if !got.SoldOut(Kiro) || got.SoldOut(Antigravity) || got.SoldOut(Claude) || (Catalog{}).SoldOut(Claude) {
 		t.Errorf("sold out: %v", got.Stock)
 	}

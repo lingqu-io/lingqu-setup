@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/term"
 )
@@ -68,8 +69,33 @@ func (p *plain) do(ctx context.Context, job *Job) {
 			job = job.After(job.Cmd.Run())
 			continue
 		}
-		job = job.Run(ctx)()
+		stop := p.report(job.Progress)
+		next := job.Run(ctx)
+		stop()
+		job = next()
 	}
+}
+
+// report prints how far a long job has come, every few seconds until stop.
+func (p *plain) report(progress func() string) (stop func()) {
+	if progress == nil {
+		return func() {}
+	}
+	quit, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				p.say(progress())
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return func() { close(quit); <-ended }
 }
 
 func (p *plain) line(prompt string) (string, error) {

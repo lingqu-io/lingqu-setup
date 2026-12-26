@@ -63,6 +63,33 @@ func writeUserEnv(data []byte, keys map[string]keyRecord) error {
 	return nil
 }
 
+// AddUserPath puts a folder first on the user's PATH unless it is there already.
+func AddUserPath(dir string) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	// The raw value: expanding it would freeze entries such as %USERPROFILE%.
+	path, _, err := k.GetStringValue("Path")
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	for _, entry := range strings.Split(path, ";") {
+		if full, err := registry.ExpandString(entry); err == nil && strings.EqualFold(strings.TrimRight(full, `\`), dir) {
+			return nil
+		}
+	}
+	if path != "" {
+		dir += ";" + path
+	}
+	if err := k.SetExpandStringValue("Path", dir); err != nil {
+		return err
+	}
+	announceEnv()
+	return nil
+}
+
 // announceEnv tells running programs, Explorer above all, to reread the
 // environment so that new terminals see the change.
 func announceEnv() {

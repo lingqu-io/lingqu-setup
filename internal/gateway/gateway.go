@@ -125,6 +125,15 @@ func (c *Client) Installer(ctx context.Context, name string) (script []byte, ver
 	return script, string(found[1]), nil
 }
 
+// MainlandChina reports whether this connection comes from mainland China, as
+// far as the website can tell. Without an answer it does not.
+func (c *Client) MainlandChina(ctx context.Context) bool {
+	var out struct {
+		Mainland bool `json:"mainland_china"`
+	}
+	return c.get(ctx, c.Site+"/api/site-config", "", &out) == nil && out.Mainland
+}
+
 // Models lists what the key can use.
 func (c *Client) Models(ctx context.Context, key string) ([]Model, error) {
 	var out struct{ Data []Model }
@@ -208,8 +217,7 @@ type Catalog struct {
 	// Prices holds one representative price per group: its newest general
 	// model, of those in stock if there are any.
 	Prices map[Group]Price
-	// Default is the newest general model whether in stock or not, which is
-	// what the official client picks by itself.
+	// Default estimates the client's default when known, even if out of stock.
 	Default map[Group]string
 	// Stock lists every model a group sells and whether it is in stock.
 	Stock map[Group]map[string]bool
@@ -314,13 +322,17 @@ func (c *Client) Catalog(ctx context.Context) (Catalog, error) {
 		}
 		price := Price{m.Model, m.Input / 1e6, m.Output / 1e6}
 		if newer(price, flagship[g]) {
-			flagship[g], list.Default[g] = price, price.Model
+			flagship[g] = price
 		}
 		if in && newer(price, list.Prices[g]) {
 			list.Prices[g] = price
 		}
 	}
 	for g, price := range flagship {
+		// Sol is a price example. It doesn't tell us which model Codex will use.
+		if g != OpenAI {
+			list.Default[g] = price.Model
+		}
 		if _, ok := list.Prices[g]; !ok {
 			list.Prices[g] = price
 		}

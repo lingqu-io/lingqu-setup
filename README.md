@@ -42,7 +42,9 @@ irm https://lingqu.io/setup.ps1 | iex
 3. 选模型和权限。
 4. 看一遍要改的内容，确认后写入，再用客户端发一句话测试。
 
-没装客户端时，向导会用厂商自己的安装命令装好。
+没装客户端时，向导会用厂商自己的安装命令装好。在中国大陆，Claude Code 和 Codex 改从 npm 的国内镜像下载。
+
+桌面版也能用。Codex（在 ChatGPT 桌面版里）和 Antigravity 桌面版与命令行版共用配置，重新打开就生效，不用登录账号。Claude 桌面版要自己导入一次：向导生成导入文件，并列出步骤。只装了桌面版时，向导会问要不要也装命令行版。向导能认出 macOS 和 Windows 上的桌面版，但不会安装它们。
 
 以后运行 `lingqu`，可以换分组、换模型、换密钥、检查配置，或恢复原来的配置。界面有中文、英文和俄文，按 `L` 切换。
 
@@ -61,13 +63,16 @@ irm https://lingqu.io/setup.ps1 | iex
 | 分组 | 客户端 | 文件 |
 |---|---|---|
 | Claude (官方)、Claude (Kiro) | Claude Code | `~/.claude/settings.json` |
+| Claude (官方)、Claude (Kiro) | Claude 桌面版 | `~/.config/lingqu/claude-desktop.json`，由你在应用里导入 |
 | OpenAI (官方) | Codex | `~/.codex/config.toml`，密钥单独存放 |
 | Antigravity (官方) | Antigravity CLI | `~/.gemini/config/config.json`、`~/.gemini/antigravity-cli/settings.json` |
 
 - 只改接入需要的几项，其他设置、注释和顺序都保留。
+- 接入 Codex 时，向导默认移除 `config.toml` 顶层的 `model` 设置，让 Codex 自己选模型。你指定了型号，向导才会把它写入这一项。
 - 如果终端启动文件或 Windows 用户环境变量里有会影响新配置的变量，向导会列出来，你同意后才关闭。
-- 原文件、改动记录和 Codex 的密钥放在 `~/.config/lingqu/`，Windows 是 `%APPDATA%\lingqu`。
+- 原文件、改动记录、Codex 的密钥和 Claude 桌面版的导入文件放在 `~/.config/lingqu/`，Windows 是 `%APPDATA%\lingqu`。
 - 恢复时，你自己后来改过的设置会保留。如果改的正是向导写过的项，或文件已经删了，原文件的备份也会留下，向导会告诉你位置。
+- 已经导入 Claude 桌面版的配置，向导改不了。要停用，在应用的 Developer → Configure Third-Party Inference… 里删除。
 
 ## Claude Code 的权限
 
@@ -83,6 +88,8 @@ irm https://lingqu.io/setup.ps1 | iex
 - 密钥只保存在你的电脑上，只发给 `api.lingqu.io`。
 - 终端里如果设了 `ANTHROPIC_API_KEY`，Claude Code 会把它一起发出去。向导在 Claude Code 的设置里把这一项写成空值。
 - 安装脚本从本仓库的 GitHub 发布页下载程序。脚本里写着每个文件的 SHA-256，对不上就不安装。
+- 从中国大陆访问时，向导从 npm 的国内镜像下载 Claude Code 和 Codex。那是厂商发布到 npm 的同一份程序，向导核对 npm 的签名和 SHA-512，对不上就不安装。是否来自中国大陆由 `lingqu.io` 按访问线路判断。Antigravity CLI 没有发布到 npm，仍用官方安装命令。
+- Claude 桌面版导入后改走灵渠，不再用你登录的 Claude 账号。它第一次用时从 `downloads.claude.ai` 下载组件，在中国大陆可能连不上。
 - `lingqu update` 从 `lingqu.io` 读取同一个安装脚本，有新版本才运行它，下载和核对的方式与安装时相同。
 - 发布页上的程序由本仓库的 GitHub Actions 构建。可以自己核对装好的程序：
 

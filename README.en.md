@@ -42,7 +42,9 @@ irm https://lingqu.io/setup.ps1 | iex
 3. Choose the model and permissions.
 4. Read through the changes, confirm, and let the client send one test message.
 
-If a client is missing, the wizard installs it with the vendor's own command.
+If a client is missing, the wizard installs it with the vendor's own command. In mainland China, it downloads Claude Code and Codex from an npm mirror there instead.
+
+Desktop apps work too. Codex (in the ChatGPT desktop app) and the Antigravity desktop app share their settings with the command-line clients: reopen the app and it works, with no account sign-in. The Claude desktop app needs one import by hand: the wizard writes the file and lists the steps. If only the desktop app is installed, the wizard asks whether you want the command-line client as well. It recognizes the desktop apps on macOS and Windows but does not install them.
 
 Run `lingqu` again at any time to change the group, model or key, check the setup, or restore your previous settings. The interface comes in Chinese, English and Russian; press `L` to switch.
 
@@ -61,13 +63,16 @@ Run `lingqu` again at any time to change the group, model or key, check the setu
 | Group | Client | Files |
 |---|---|---|
 | Claude (Official), Claude (Kiro) | Claude Code | `~/.claude/settings.json` |
+| Claude (Official), Claude (Kiro) | Claude desktop app | `~/.config/lingqu/claude-desktop.json`, which you import in the app |
 | OpenAI (Official) | Codex | `~/.codex/config.toml`, with the key in a separate file |
 | Antigravity (Official) | Antigravity CLI | `~/.gemini/config/config.json`, `~/.gemini/antigravity-cli/settings.json` |
 
 - Only the settings needed for the connection change. Your other settings, comments and their order stay as they are.
+- By default, the wizard removes the top-level `model` setting from `config.toml` so Codex can choose its own model. If you select a specific model, the wizard saves it there.
 - If a shell startup file or the Windows user environment sets a variable that would affect the new setup, the wizard lists it and turns it off only if you agree.
-- Original files, the change record and the Codex key are kept in `~/.config/lingqu/`, or `%APPDATA%\lingqu` on Windows.
+- Original files, the change record, the Codex key and the import file for the Claude desktop app are kept in `~/.config/lingqu/`, or `%APPDATA%\lingqu` on Windows.
 - Restoring keeps any setting you changed yourself afterwards. If it is one the wizard had written, or the file is gone, the backup of the original stays too, and the wizard tells you where it is.
+- The wizard cannot change settings you have imported into the Claude desktop app. To stop using them, delete them in the app under Developer → Configure Third-Party Inference….
 
 ## Claude Code permissions
 
@@ -83,6 +88,8 @@ Claude Code always asks when it runs as root. Antigravity CLI is set to ask you 
 - Your key stays on your computer and is sent only to `api.lingqu.io`.
 - If your terminal sets `ANTHROPIC_API_KEY`, Claude Code sends it along. The wizard writes an empty value for it in Claude Code's settings.
 - The install script downloads the program from this repository's GitHub release page. It contains the SHA-256 of every file and installs nothing that does not match.
+- When you connect from mainland China, the wizard downloads Claude Code and Codex from an npm mirror there. These are the same programs the vendors publish to npm. The wizard checks npm's signature and the SHA-512, and installs nothing that does not match. `lingqu.io` tells from your connection whether you are in mainland China. Antigravity CLI is not published to npm, so it still comes from the official installer.
+- After the import, the Claude desktop app goes through Lingqu instead of the Claude account you signed in with. On first use it downloads components from `downloads.claude.ai`, which may be unreachable from mainland China.
 - `lingqu update` reads the same install script from `lingqu.io` and runs it only if there is a newer version, so the download and the check are the same as when you installed.
 - GitHub Actions builds the programs on the release page in this repository. You can check the installed one yourself:
 

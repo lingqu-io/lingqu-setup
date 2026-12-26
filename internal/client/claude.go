@@ -1,6 +1,7 @@
 package client
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 
@@ -16,6 +17,22 @@ var ClaudeCode = Client{
 		"sh":         "curl -fsSL https://claude.ai/install.sh | bash",
 		"powershell": "irm https://claude.ai/install.ps1 | iex",
 	},
+	npm: &npmPackage{
+		name: "@anthropic-ai/claude-code",
+		build: func(s System, version string) (string, string) {
+			name := "@anthropic-ai/claude-code-" + npmPlatform(s)
+			if alpine, _ := filepath.Glob("/lib/libc.musl-*.so.1"); s.OS == "linux" && len(alpine) > 0 {
+				name += "-musl"
+			}
+			return name, version
+		},
+		folder: func(s System) string { return filepath.Join(s.Home, ".local", "share", "claude") },
+		place:  placeClaude,
+	},
+	App: App{
+		Name: "Claude", bundles: []string{"Claude.app"}, id: "com.anthropic.claudefordesktop",
+		windows: []string{"Packages/Claude_*", "AnthropicClaude/claude.exe"}, Import: true,
+	},
 	changes: claudeChanges,
 	saved: func(s System) string {
 		if store.Value(claudeSettings(s), store.JSON, "env.ANTHROPIC_BASE_URL") != gateway.API {
@@ -30,6 +47,29 @@ var ClaudeCode = Client{
 		}
 		return args
 	},
+}
+
+// placeClaude keeps the program by version and links the command to it.
+// Windows has the program itself in the command's place.
+func placeClaude(s System, version, files string) error {
+	bin := filepath.Join(s.Home, ".local", "bin")
+	versions := filepath.Join(s.Home, ".local", "share", "claude", "versions")
+	for _, dir := range []string{bin, versions} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	if s.OS == "windows" {
+		return os.Rename(filepath.Join(files, "claude.exe"), filepath.Join(bin, "claude.exe"))
+	}
+	program := filepath.Join(versions, version)
+	if err := os.Rename(filepath.Join(files, "claude"), program); err != nil {
+		return err
+	}
+	if err := os.Chmod(program, 0o755); err != nil {
+		return err
+	}
+	return link(program, filepath.Join(bin, "claude"))
 }
 
 func claudeSettings(s System) string {

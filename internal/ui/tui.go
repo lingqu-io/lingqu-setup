@@ -26,6 +26,7 @@ type tui struct {
 	scroll, page  int
 	secret        string
 	busy          string
+	progress      func() string // renews busy
 	jobs          sync.WaitGroup
 	frame         int
 }
@@ -79,12 +80,12 @@ func (m *tui) background(job *Job) tea.Cmd {
 // start runs a job while the screen shows its label.
 func (m *tui) start(job *Job) tea.Cmd {
 	if job == nil {
-		m.busy = ""
+		m.busy, m.progress = "", nil
 		m.enter()
 		return nil
 	}
 	idle := m.busy == ""
-	m.busy = job.Label
+	m.busy, m.progress = job.Label, job.Progress
 	if job.Cmd != nil {
 		return tea.ExecProcess(job.Cmd, func(err error) tea.Msg { return execMsg{job, err} })
 	}
@@ -107,6 +108,9 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		if m.busy != "" {
 			m.frame++
+			if m.progress != nil {
+				m.busy = m.progress()
+			}
 			return m, tick()
 		}
 	case doneMsg:
@@ -293,6 +297,14 @@ func (m *tui) draw() string {
 	foot := paint(st.soft, help)
 	room := m.height - 3 - len(foot) // between the two rules
 	fixed := len(top) + len(notes) + len(hint)
+	if len(options) > 0 && fixed >= room {
+		// Drop the spacers before they push the selected option off screen.
+		blank := func(line string) bool { return line == "" }
+		top = slices.DeleteFunc(top, blank)
+		notes = slices.DeleteFunc(notes, blank)
+		hint = slices.DeleteFunc(hint, blank)
+		fixed = len(top) + len(notes) + len(hint)
+	}
 	if len(rows) > 0 {
 		if space := room - fixed - len(options) - 1; len(rows) > space {
 			foot = paint(st.soft, help+"   "+m.flow.t("keys.scroll"))

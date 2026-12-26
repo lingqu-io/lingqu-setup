@@ -35,6 +35,7 @@ type rig struct {
 	t      *testing.T
 	home   string
 	opened []string
+	china  bool // what the website says about the connection
 }
 
 func newRig(t *testing.T, locked bool) *rig {
@@ -42,7 +43,12 @@ func newRig(t *testing.T, locked bool) *rig {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in clients are shell scripts")
 	}
+	rig := &rig{t: t, home: t.TempDir()}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/site-config" {
+			_, _ = fmt.Fprintf(w, `{"mainland_china":%v}`, rig.china)
+			return
+		}
 		models := map[string]string{
 			claudeKey: `{"id":"claude-opus-5-5","supported_endpoint_types":["anthropic"]},{"id":"claude-fable-5-2","supported_endpoint_types":["anthropic"]}`,
 			kiroKey:   `{"id":"claude-opus-5-5","supported_endpoint_types":["anthropic"]},{"id":"claude-sonnet-4-5","supported_endpoint_types":["anthropic"]}`,
@@ -60,7 +66,7 @@ func newRig(t *testing.T, locked bool) *rig {
 		_, _ = w.Write([]byte(`{"data":[` + list + `]}`))
 	}))
 	t.Cleanup(srv.Close)
-	r := &rig{t: t, home: t.TempDir()}
+	r := rig
 	bin := filepath.Join(r.home, "bin")
 	if err := os.Mkdir(bin, 0o755); err != nil {
 		t.Fatal(err)
@@ -139,10 +145,11 @@ func TestWholeWizardThenRestore(t *testing.T) {
 	r.answer("account:1", "paste")
 	r.answer("key:1", openaiKey)
 	s := r.Screen()
-	if o := s.Options[s.Cursor]; o.ID != "gpt-6.2-sol" || o.Tag == "" {
+	want := r.Flow.t("model.default", "client", client.Codex.Name)
+	if o := s.Options[s.Cursor]; s.Cursor != 0 || o.ID != "" || o.Label != want || o.Tag != r.t2("recommended") {
 		t.Errorf("suggested Codex model = %+v", o)
 	}
-	r.answer("model:1", "gpt-6.2-sol")
+	r.answer("model:1", s.Options[s.Cursor].ID)
 	r.answer("perm", "skip")
 	review := strings.Join(r.Screen().Rows, "\n")
 	if strings.Contains(review, claudeKey) || strings.Contains(review, openaiKey) || !strings.Contains(review, "bypassPermissions") {
@@ -154,6 +161,9 @@ func TestWholeWizardThenRestore(t *testing.T) {
 	}
 	if got := r.settings(); got["disableAutoMode"] != "disable" || got["permissions"].(map[string]any)["defaultMode"] != "bypassPermissions" {
 		t.Errorf("settings = %v", got)
+	}
+	if config, err := os.ReadFile(filepath.Join(r.home, ".codex", "config.toml")); err != nil || strings.Contains(string(config), "model =") {
+		t.Errorf("expected Codex to choose its own model: %s, %v", config, err)
 	}
 
 	// The next run starts at the menu and can undo everything.
@@ -247,6 +257,29 @@ func TestLaterRunsRememberEarlierClients(t *testing.T) {
 	r.answer("menu", "check")
 	if !r.ok || strings.Count(r.Summary(), "✓") != 2 {
 		t.Errorf("summary:\n%s", r.Summary())
+	}
+}
+
+func TestCodexDefaultWhenSolIsOutOfStock(t *testing.T) {
+	r := newRig(t, false)
+	r.catalog = gateway.Catalog{
+		Stock: map[gateway.Group]map[string]bool{
+			gateway.OpenAI: {"gpt-6.2-sol": false, "gpt-6.1-sol": true},
+		},
+	}
+	r.answer("use", "budget")
+	r.answer("groups", "")
+	r.answer("account:0", "paste")
+	r.answer("key:0", openaiKey)
+	s := r.Screen()
+	if s.Cursor != 0 || len(s.Options) != 3 || s.Options[0].ID != "" || s.Options[0].Tag != r.t2("recommended") ||
+		s.Options[1].ID != "gpt-6.2-sol" || s.Options[1].Tag != r.t2("restock") || s.Options[2].ID != "gpt-6.1-sol" {
+		t.Fatalf("Codex model choices = %+v", s)
+	}
+	r.answer("model:0", s.Options[2].ID)
+	r.answer("review", "write")
+	if got := store.Value(filepath.Join(r.home, ".codex", "config.toml"), store.TOML, "model"); got != "gpt-6.1-sol" {
+		t.Errorf("explicit choice = %q", got)
 	}
 }
 
@@ -355,6 +388,46 @@ func TestLockedAccountGetsFable(t *testing.T) {
 }
 
 // The check must not report on a client that points somewhere else by now.
+// Only visitors from mainland China install from the mirror, and only what the
+// mirror has.
+func TestMirrorIsForChina(t *testing.T) {
+	for _, china := range []bool{false, true} {
+		r := newRig(t, false)
+		r.china = china
+		if err := os.RemoveAll(filepath.Join(r.home, "bin")); err != nil {
+			t.Fatal(err)
+		}
+		asked := 0
+		mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			asked++
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer mirror.Close()
+		r.Mirror = client.Mirror{Registry: mirror.URL, HTTP: mirror.Client()}
+		r.Prices().Run(context.Background())()
+		for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}} {
+			r.answer(a[0], a[1])
+		}
+		rows, job := strings.Join(r.Screen().Rows, "\n"), r.Submit("write")
+		if official := job.Cmd != nil; official == china || strings.Contains(rows, "npm: @anthropic-ai/claude-code") != china || strings.Contains(rows, "claude.ai/install") == china {
+			t.Errorf("china %v: official installer %v\n%s", china, official, rows)
+		}
+		if china {
+			job.Run(context.Background())()
+			if fail := r.Screen().Fail; asked != 1 || !strings.Contains(fail, "@anthropic-ai/claude-code/latest: HTTP 502") || strings.Contains(fail, mirror.URL) || !strings.Contains(fail, "claude.ai/install") {
+				t.Errorf("asked %d times: %q", asked, fail)
+			}
+			if r.exists(filepath.Join(r.home, ".claude", "settings.json")) {
+				t.Error("settings were written without the client")
+			}
+		}
+		r.parts[0].client = &client.Agy
+		if job := r.install(0, false); job.Cmd == nil {
+			t.Errorf("china %v: Antigravity CLI is not on the mirror", china)
+		}
+	}
+}
+
 func TestCheckWithoutAKey(t *testing.T) {
 	r := newRig(t, false)
 	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
@@ -376,6 +449,24 @@ func TestPricesDoNotEndOtherWork(t *testing.T) {
 		if m.Update(pricesMsg(prices)); m.busy == "" {
 			t.Fatal("the running job was taken for finished")
 		}
+	}
+}
+
+func TestProgressRenewsTheLabel(t *testing.T) {
+	m := &tui{flow: newRig(t, false).Flow, ctx: context.Background(), cancel: func() {}}
+	loaded := 0
+	m.start(&Job{Label: "installing", Run: func(context.Context) func() *Job { return func() *Job { return nil } }, Progress: func() string {
+		loaded++
+		return fmt.Sprintf("installing %d", loaded)
+	}})
+	m.jobs.Wait()
+	for _, want := range []string{"installing 1", "installing 2"} {
+		if m.Update(tickMsg{}); m.busy != want {
+			t.Errorf("label %q, expected %q", m.busy, want)
+		}
+	}
+	if m.start(nil); m.busy != "" || m.progress != nil {
+		t.Error("the label outlived the job")
 	}
 }
 
@@ -423,6 +514,100 @@ func TestClaudeGroupsExcludeEachOther(t *testing.T) {
 	}
 }
 
+// installApps puts the vendors' desktop apps on the machine.
+func (r *rig) installApps() {
+	r.t.Helper()
+	r.System.OS, r.System.Apps = "darwin", filepath.Join(r.home, "Apps")
+	for name, id := range map[string]string{"Claude.app": "com.anthropic.claudefordesktop", "ChatGPT.app": "com.openai.codex"} {
+		dir := filepath.Join(r.System.Apps, name, "Contents")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Info.plist"), []byte("<string>"+id+"</string>"), 0o644); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+func (r *rig) removeCommands() {
+	r.t.Helper()
+	if err := os.RemoveAll(filepath.Join(r.home, "bin")); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestDesktopAppsNeedNoCommand(t *testing.T) {
+	r := newRig(t, false)
+	r.installApps()
+	r.removeCommands()
+	r.answer("use", "daily")
+	r.Toggle("openai")
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"app:0", "app"}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", ""}, {"app:1", "app"}} {
+		r.answer(a[0], a[1])
+	}
+	s := r.Screen()
+	if rows := strings.Join(s.Rows, "\n"); s.ID != "review" || s.Options[0].ID != "write" || strings.Contains(rows, "install.sh") || strings.Contains(rows, claudeKey) || !strings.Contains(rows, "claude-desktop.json") {
+		t.Errorf("%s %+v\n%s", s.ID, s.Options, rows)
+	}
+	r.answer("review", "write") // fails if it wants to run an installer
+	file := client.ImportFile(r.System)
+	if sum := r.Summary(); r.ok || !strings.Contains(sum, file) || !strings.Contains(sum, r.Flow.t("done.app", "app", "ChatGPT")) || strings.Contains(sum, "downloads.claude.ai") {
+		t.Errorf("summary:\n%s", sum)
+	}
+	if got := r.settings()["permissions"].(map[string]any)["defaultMode"]; got != "default" {
+		t.Errorf("permissions = %v without having asked", got)
+	}
+	data, err := os.ReadFile(file)
+	var got map[string]string
+	if err != nil || json.Unmarshal(data, &got) != nil || got["inferenceGatewayApiKey"] != claudeKey || got["inferenceGatewayBaseUrl"] != gateway.API {
+		t.Errorf("import file = %s, %v", data, err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("others can read the import file: %v, %v", info.Mode(), err)
+	}
+
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "en")
+	r.china = true
+	r.Prices().Run(context.Background())()
+	r.answer("menu", "check")
+	if sum := r.Summary(); strings.Contains(sum, "✗") || !strings.Contains(sum, "downloads.claude.ai") {
+		t.Errorf("check:\n%s", sum)
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "en")
+	r.answer("menu", "restore")
+	r.answer("restore", "yes")
+	if r.exists(file) || !strings.Contains(r.Summary(), r.Flow.t("restored.import", "app", "Claude")) {
+		t.Errorf("after restoring:\n%s", r.Summary())
+	}
+}
+
+func TestDesktopAppsBesideCommands(t *testing.T) {
+	r := newRig(t, false)
+	r.installApps()
+	r.answer("use", "daily")
+	r.Toggle("openai")
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", ""}, {"perm", "skip"}, {"review", "try"}} {
+		r.answer(a[0], a[1])
+	}
+	if sum := r.Summary(); !r.ok || strings.Count(sum, "✓") != 2 || !strings.Contains(sum, client.ImportFile(r.System)) || !strings.Contains(sum, r.Flow.t("done.shared", "app", "ChatGPT")) {
+		t.Errorf("summary:\n%s", sum)
+	}
+
+	// Asked for as well, the command is installed as before.
+	r = newRig(t, false)
+	r.installApps()
+	r.removeCommands()
+	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"app:0", "both"}, {"perm", "ask"}} {
+		r.answer(a[0], a[1])
+	}
+	if s := r.Screen(); s.ID != "review" {
+		t.Fatalf("on screen %q", s.ID)
+	}
+	if job := r.Submit("write"); job == nil || job.Cmd == nil {
+		t.Error("Claude Code is not installed")
+	}
+}
+
 func TestLanguagesMatch(t *testing.T) {
 	place := regexp.MustCompile(`\{\w+\}`)
 	for _, lang := range languages[1:] {
@@ -461,9 +646,15 @@ func TestLanguagesMatch(t *testing.T) {
 func TestScreensFit(t *testing.T) {
 	squeeze := func(text string) string { return strings.Join(strings.Fields(ansi.Strip(text)), "") }
 	for _, size := range [][2]int{{80, 24}, {60, 20}, {40, 14}} {
-		for _, lang := range languages {
+		for i := range 2 * len(languages) {
+			lang, apps := languages[i/2], i%2 == 1
 			r := newRig(t, false)
 			r.lang = lang
+			if apps {
+				r.installApps()
+				r.removeCommands()
+				r.china = true
+			}
 			m := &tui{flow: r.Flow, ctx: context.Background(), cancel: func() {}, dark: true}
 			m.enter()
 			m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
@@ -479,7 +670,10 @@ func TestScreensFit(t *testing.T) {
 						t.Errorf("%v %s %s: line is %d wide: %s", size, lang, r.screen, w, ansi.Strip(line))
 					}
 				}
-				if size[0] < 60 {
+				if s.ID == "model:1" && !strings.Contains(squeeze(view), squeeze("❯ "+s.Options[0].Label)) {
+					t.Errorf("%v %s: Codex default is hidden:\n%s", size, lang, ansi.Strip(view))
+				}
+				if size[0] < 60 && s.ID != "model:1" && s.ID != "groups" {
 					return
 				}
 				want := []string{s.Title, s.Text, s.Warn, s.Fail}
@@ -495,10 +689,21 @@ func TestScreensFit(t *testing.T) {
 			for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "register"}, {"key:0", openaiKey}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "create"}, {"key:1", openaiKey}, {"model:1", "gpt-6.2-sol"}, {"perm", "skip"}, {"review", "write"}} {
 				if a[0] == "groups" {
 					r.Toggle("openai")
+					check()
+					r.catalog.Prices = map[gateway.Group]gateway.Price{gateway.OpenAI: {Model: "gpt-6.2-sol", Input: 0.4, Output: 2}}
+					m.cursor = 1
+				}
+				if apps && a[0] == "perm" {
+					continue // about the command only
 				}
 				check()
 				r.answer(a[0], a[1])
 				m.enter()
+				if strings.HasPrefix(r.screen, "app:") {
+					check()
+					r.answer(r.screen, "app")
+					m.enter()
+				}
 			}
 			check()
 			r.StartUninstall()

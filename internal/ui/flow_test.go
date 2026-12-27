@@ -130,9 +130,11 @@ func (r *rig) settings() map[string]any {
 
 func TestWholeWizardThenRestore(t *testing.T) {
 	r := newRig(t, false)
-	r.answer("use", "daily")
-	if s := r.Screen(); s.Cursor != 0 || s.Options[0].On || s.Options[0].Tag == "" {
-		t.Errorf("Claude is not suggested: %+v", s.Options)
+	s := r.Screen()
+	for i, want := range []Option{{Label: "Claude", Tag: "推荐"}, {Label: "Codex", Tag: "推荐"}, {Label: "Antigravity (Gemini)"}, {Label: "Claude (Kiro)"}} {
+		if o := s.Options[i]; s.Cursor != 0 || o.On || o.Label != want.Label || o.Tag != want.Tag {
+			t.Errorf("cursor on %d, option %d = %+v", s.Cursor, i, o)
+		}
 	}
 	r.Toggle("claude")
 	r.Toggle("openai")
@@ -154,7 +156,7 @@ func TestWholeWizardThenRestore(t *testing.T) {
 	r.answer("model:0", "")
 	r.answer("account:1", "paste")
 	r.answer("key:1", openaiKey)
-	s := r.Screen()
+	s = r.Screen()
 	want := r.Flow.t("model.default", "client", client.Codex.Name)
 	if o := s.Options[s.Cursor]; s.Cursor != 0 || o.ID != "" || o.Label != want || o.Tag != r.t2("recommended") {
 		t.Errorf("suggested Codex model = %+v", o)
@@ -205,7 +207,7 @@ func (r *rig) exists(path string) bool {
 
 func TestUninstall(t *testing.T) {
 	r := newRig(t, false)
-	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
 		r.answer(a[0], a[1])
 	}
 	// Somebody else's files in the same folder are not ours to delete.
@@ -256,11 +258,11 @@ func TestUninstallWithNothingToRestore(t *testing.T) {
 // Setting up a second client later must not make the menu forget the first.
 func TestLaterRunsRememberEarlierClients(t *testing.T) {
 	r := newRig(t, false)
-	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
 		r.answer(a[0], a[1])
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "en")
-	for _, a := range [][2]string{{"menu", "change"}, {"use", "budget"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", openaiKey}, {"model:0", "gpt-6.2-sol"}, {"review", "write"}} {
+	for _, a := range [][2]string{{"menu", "change"}, {"groups", "openai"}, {"account:0", "paste"}, {"key:0", openaiKey}, {"model:0", "gpt-6.2-sol"}, {"review", "write"}} {
 		r.answer(a[0], a[1])
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "en")
@@ -277,8 +279,7 @@ func TestCodexDefaultWhenSolIsOutOfStock(t *testing.T) {
 			gateway.OpenAI: {"gpt-6.2-sol": false, "gpt-6.1-sol": true},
 		},
 	}
-	r.answer("use", "budget")
-	r.answer("groups", "")
+	r.answer("groups", "openai")
 	r.answer("account:0", "paste")
 	r.answer("key:0", openaiKey)
 	s := r.Screen()
@@ -296,7 +297,7 @@ func TestCodexDefaultWhenSolIsOutOfStock(t *testing.T) {
 // The two Claude groups share a client but not their keys or prices.
 func TestSwitchingClaudeGroupNeedsItsOwnKey(t *testing.T) {
 	r := newRig(t, false)
-	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", kiroKey}} {
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", kiroKey}} {
 		r.answer(a[0], a[1])
 	}
 	if s := r.Screen(); s.ID != "key:0" || !strings.Contains(s.Fail, "Claude (Kiro)") {
@@ -307,7 +308,6 @@ func TestSwitchingClaudeGroupNeedsItsOwnKey(t *testing.T) {
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
 	r.answer("menu", "change")
-	r.answer("use", "self")
 	r.Toggle("kiro")
 	r.answer("groups", "")
 	if s := r.Screen(); s.ID != "account:0" || s.Options[0].ID != "paste" {
@@ -335,7 +335,6 @@ func TestOutOfStock(t *testing.T) {
 		}}
 	r := newRig(t, false)
 	r.catalog = stock
-	r.answer("use", "daily")
 	if s := r.Screen(); s.Options[0].Tag != "推荐" || s.Options[3].Tag != "等待补货" {
 		t.Errorf("groups: %+v", s.Options)
 	}
@@ -352,7 +351,6 @@ func TestOutOfStock(t *testing.T) {
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
 	r.catalog = stock
-	r.answer("use", "self")
 	r.Toggle("kiro")
 	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", kiroKey}, {"model:0", ""}, {"perm", "ask"}} {
 		r.answer(a[0], a[1])
@@ -371,20 +369,29 @@ func TestOutOfStock(t *testing.T) {
 		}
 	}
 
-	// The suggestion moves on to a group that has stock.
+	// The suggestion moves on to a group that has stock. The price list tells,
+	// which arrives when the question is already on screen.
 	stock.Stock[gateway.Claude]["claude-fable-5-2"] = false
-	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	for keys, want := range map[string]string{"": "openai", "down": "openai", "down down": "antigravity", "space": "claude"} {
+		r := newRig(t, false)
+		m := r.openTUI()
+		m.press(strings.Fields(keys)...)
+		m.Update(pricesMsg(func() *Job { r.catalog = stock; return nil }))
+		if s := r.Screen(); s.Options[m.cursor].ID != want || s.Options[0].Tag != "等待补货" || s.Options[1].Tag != "推荐" {
+			t.Errorf("after %q on option %d of %+v", keys, m.cursor, s.Options)
+		}
+	}
+	// Antigravity is never suggested in their place.
+	stock.Stock[gateway.OpenAI] = map[string]bool{"gpt-6.2-sol": false}
+	r = newRig(t, false)
 	r.catalog = stock
-	r.answer("menu", "change")
-	r.answer("use", "daily")
-	if s := r.Screen(); s.Options[s.Cursor].ID != "openai" || s.Options[s.Cursor].Tag != "推荐" {
-		t.Errorf("suggested %+v", s.Options[s.Cursor])
+	if s := r.Screen(); s.Cursor != 0 || s.Options[2].Tag != "" {
+		t.Errorf("suggested option %d of %+v", s.Cursor, s.Options)
 	}
 }
 
 func TestLockedAccountGetsFable(t *testing.T) {
 	r := newRig(t, true)
-	r.answer("use", "daily")
 	r.answer("groups", "")
 	r.answer("account:0", "paste")
 	r.answer("key:0", claudeKey)
@@ -415,7 +422,7 @@ func TestMirrorIsForChina(t *testing.T) {
 		defer mirror.Close()
 		r.Mirror = client.Mirror{Registry: mirror.URL, HTTP: mirror.Client()}
 		r.Prices().Run(context.Background())()
-		for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}} {
+		for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}} {
 			r.answer(a[0], a[1])
 		}
 		rows, job := strings.Join(r.Screen().Rows, "\n"), r.Submit("write")
@@ -440,7 +447,7 @@ func TestMirrorIsForChina(t *testing.T) {
 
 func TestCheckWithoutAKey(t *testing.T) {
 	r := newRig(t, false)
-	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "write"}} {
 		r.answer(a[0], a[1])
 	}
 	_ = os.WriteFile(filepath.Join(r.home, ".claude", "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://other.example"}}`), 0o600)
@@ -485,7 +492,6 @@ func TestBrokenSettingsStopTheWizard(t *testing.T) {
 	path := filepath.Join(r.home, ".claude", "settings.json")
 	_ = os.Mkdir(filepath.Dir(path), 0o755)
 	_ = os.WriteFile(path, []byte("{ broken"), 0o600)
-	r.answer("use", "complex")
 	r.answer("groups", "")
 	r.answer("account:0", "paste")
 	r.answer("key:0", claudeKey)
@@ -509,7 +515,6 @@ func TestFailedWriteIsExplained(t *testing.T) {
 
 func TestClaudeGroupsExcludeEachOther(t *testing.T) {
 	r := newRig(t, false)
-	r.answer("use", "daily")
 	r.Toggle("claude")
 	r.Toggle("kiro")
 	if !slices.Equal(r.groups, []gateway.Group{gateway.Kiro}) {
@@ -551,7 +556,6 @@ func TestDesktopAppsNeedNoCommand(t *testing.T) {
 	r := newRig(t, false)
 	r.installApps()
 	r.removeCommands()
-	r.answer("use", "daily")
 	r.Toggle("claude")
 	r.Toggle("openai")
 	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"app:0", "app"}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", ""}, {"app:1", "app"}} {
@@ -596,7 +600,6 @@ func TestDesktopAppsNeedNoCommand(t *testing.T) {
 func TestDesktopAppsBesideCommands(t *testing.T) {
 	r := newRig(t, false)
 	r.installApps()
-	r.answer("use", "daily")
 	r.Toggle("claude")
 	r.Toggle("openai")
 	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", ""}, {"perm", "skip"}, {"review", "try"}} {
@@ -610,7 +613,7 @@ func TestDesktopAppsBesideCommands(t *testing.T) {
 	r = newRig(t, false)
 	r.installApps()
 	r.removeCommands()
-	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"app:0", "both"}, {"perm", "ask"}} {
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"app:0", "both"}, {"perm", "ask"}} {
 		r.answer(a[0], a[1])
 	}
 	if s := r.Screen(); s.ID != "review" {
@@ -699,7 +702,7 @@ func TestScreensFit(t *testing.T) {
 					}
 				}
 			}
-			for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "register"}, {"key:0", openaiKey}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "create"}, {"key:1", openaiKey}, {"model:1", "gpt-6.2-sol"}, {"perm", "skip"}, {"review", "write"}} {
+			for _, a := range [][2]string{{"groups", ""}, {"account:0", "register"}, {"key:0", openaiKey}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "create"}, {"key:1", openaiKey}, {"model:1", "gpt-6.2-sol"}, {"perm", "skip"}, {"review", "write"}} {
 				if a[0] == "groups" {
 					check()
 					r.Toggle("claude")
@@ -798,7 +801,7 @@ func TestGroupUnderTheCursorIsChosen(t *testing.T) {
 			t.Errorf("%s %q is about %v, expected %v", s.ID, s.Title, got, want)
 		}
 	}
-	m.press("enter", "down", "down", "enter")
+	m.press("down", "down", "enter")
 	chosen(gateway.Antigravity)
 	m.press("esc", "enter") // the cursor is still there
 	chosen(gateway.Antigravity)
@@ -808,21 +811,17 @@ func TestGroupUnderTheCursorIsChosen(t *testing.T) {
 	chosen(gateway.Antigravity)
 	m.press("esc", "up", "up", "space", "enter")
 	chosen(gateway.Claude, gateway.Antigravity)
-	m.press("esc", "esc", "down", "down", "enter", "enter") // another use starts over
-	chosen(gateway.Antigravity)
 }
 
 // Looking at the groups and going back must not change what the menu is about.
 func TestMenuKeepsToConfiguredGroups(t *testing.T) {
 	r := newRig(t, false)
-	for _, a := range [][2]string{{"use", "budget"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", openaiKey}, {"model:0", ""}, {"review", "write"}} {
+	for _, a := range [][2]string{{"groups", "openai"}, {"account:0", "paste"}, {"key:0", openaiKey}, {"model:0", ""}, {"review", "write"}} {
 		r.answer(a[0], a[1])
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
 	r.answer("menu", "change")
-	r.answer("use", "daily")
 	r.Toggle("claude")
-	r.Back()
 	r.Back()
 	r.answer("menu", "key")
 	if s := r.Screen(); len(r.parts) != 1 || !strings.Contains(s.Title, "OpenAI (官方)") {
@@ -840,7 +839,6 @@ func (r *rig) enter(want string) {
 // twoClients sets up Claude Code and Codex, each with a model of its own.
 func (r *rig) twoClients() {
 	r.t.Helper()
-	r.answer("use", "self")
 	r.Toggle("claude")
 	r.Toggle("openai")
 	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", "claude-fable-5-2"}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", "gpt-6.1-sol"}, {"perm", "ask"}, {"review", "write"}} {
@@ -863,7 +861,6 @@ func TestLaterRunsKeepTheModel(t *testing.T) {
 		t.Fatalf("models = %v", got)
 	}
 	r.answer("menu", "change")
-	r.answer("use", "self")
 	r.Toggle("claude")
 	r.Toggle("openai")
 	for _, screen := range []string{"groups", "account:0", "model:0", "account:1", "model:1", "perm"} {
@@ -879,7 +876,7 @@ func TestLaterRunsKeepTheModel(t *testing.T) {
 
 	// The default can still be chosen, and is remembered on the way back.
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
-	for _, a := range [][2]string{{"menu", "change"}, {"use", "budget"}, {"groups", ""}, {"account:0", "saved"}, {"model:0", ""}} {
+	for _, a := range [][2]string{{"menu", "change"}, {"groups", "openai"}, {"account:0", "saved"}, {"model:0", ""}} {
 		r.answer(a[0], a[1])
 	}
 	r.Back()
@@ -889,7 +886,7 @@ func TestLaterRunsKeepTheModel(t *testing.T) {
 
 	// The model goes with the group: the other Claude group has its own prices.
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
-	for _, a := range [][2]string{{"menu", "change"}, {"use", "self"}, {"groups", "kiro"}} {
+	for _, a := range [][2]string{{"menu", "change"}, {"groups", "kiro"}} {
 		r.answer(a[0], a[1])
 	}
 	if r.parts[0].model != nil {
@@ -900,7 +897,7 @@ func TestLaterRunsKeepTheModel(t *testing.T) {
 // Fable for a locked account is a way out, not the user's choice.
 func TestLockedAccountGoesBackToTheDefault(t *testing.T) {
 	r := newRig(t, true)
-	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "try"}} {
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "try"}} {
 		r.answer(a[0], a[1])
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
@@ -955,7 +952,7 @@ func TestBackKeepsTheAnswer(t *testing.T) {
 	}
 	r.installApps()
 	r.removeCommands()
-	answers := [][2]string{{"use", "budget"}, {"groups", "claude"}, {"account:0", "create"}, {"key:0", claudeKey}, {"model:0", "claude-fable-5-2"}, {"app:0", "both"}, {"perm", "ask"}, {"env", "keep"}}
+	answers := [][2]string{{"groups", "claude"}, {"account:0", "create"}, {"key:0", claudeKey}, {"model:0", "claude-fable-5-2"}, {"app:0", "both"}, {"perm", "ask"}, {"env", "keep"}}
 	for _, a := range answers {
 		r.answer(a[0], a[1])
 	}
@@ -999,11 +996,9 @@ func TestBrokenRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
-	r.answer("use", "budget")
-	for _, screen := range []string{"groups", "account:0", "model:0"} {
-		r.enter(screen)
+	for _, a := range [][2]string{{"groups", "openai"}, {"account:0", "saved"}, {"model:0", ""}, {"review", "write"}} {
+		r.answer(a[0], a[1])
 	}
-	r.answer("review", "write")
 	if !r.Ended() || r.Store.Check() != nil {
 		t.Errorf("on %s: %v", r.Screen().ID, r.Store.Check())
 	}
@@ -1012,7 +1007,7 @@ func TestBrokenRecord(t *testing.T) {
 func TestKeyboard(t *testing.T) {
 	r := newRig(t, false)
 	m := r.openTUI()
-	m.press("enter", "space", "down", "space", "enter", "enter")
+	m.press("space", "down", "space", "enter", "enter")
 	if r.screen != "key:0" {
 		t.Fatalf("screen = %s", r.screen)
 	}
@@ -1036,7 +1031,7 @@ func TestPlainMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = in.WriteString("9\n1\n1\n1\n" + claudeKey + "\n1\n1\n2\n")
+	_, _ = in.WriteString("9\n1\n1\n" + claudeKey + "\n1\n1\n2\n")
 	_, _ = in.Seek(0, 0)
 	var out strings.Builder
 	if err := RunPlain(context.Background(), r.Flow, in, &out); err != nil {

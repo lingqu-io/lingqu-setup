@@ -79,7 +79,7 @@ func TestNewVersionIsOffered(t *testing.T) {
 
 	// The screen the user is on stays; the question comes after it.
 	m := start("1.2.1", "1.3.0")
-	if s := r.Screen(); s.ID != "use" {
+	if s := r.Screen(); s.ID != "groups" {
 		t.Fatalf("on %s", s.ID)
 	}
 	m.press("down", "enter")
@@ -88,12 +88,16 @@ func TestNewVersionIsOffered(t *testing.T) {
 		t.Fatalf("screen = %+v", s)
 	}
 	// Skipping goes on with the answer given before, and does not ask again.
-	m.press("down", "enter")
-	if s := r.Screen(); s.ID != "groups" || r.use != "complex" || r.Updating() {
-		t.Errorf("on %s, use %q", s.ID, r.use)
+	m.press("esc") // back on the answer
+	if s := r.Screen(); s.ID != "groups" || s.Options[m.cursor].ID != "openai" {
+		t.Errorf("back on %s, option %d", s.ID, m.cursor)
+	}
+	m.press("enter", "down", "enter")
+	if s := r.Screen(); s.ID != "account:0" || r.parts[0].group != "openai" || r.Updating() {
+		t.Errorf("on %s", s.ID)
 	}
 	m.press("esc", "enter")
-	if s := r.Screen(); s.ID != "groups" {
+	if s := r.Screen(); s.ID != "account:0" {
 		t.Errorf("asked again: %s", s.ID)
 	}
 
@@ -105,14 +109,14 @@ func TestNewVersionIsOffered(t *testing.T) {
 
 	for _, latest := range []string{"1.2.1", "1.2.0"} {
 		start("1.2.1", latest).press("enter")
-		if s := r.Screen(); s.ID != "groups" {
+		if s := r.Screen(); s.ID != "account:0" {
 			t.Errorf("%s was offered to 1.2.1", latest)
 		}
 	}
 	// The install script would not replace a program that is somewhere else.
 	r.System.Program = filepath.Join(r.home, "bin", "claude")
 	start("1.2.1", "1.3.0").press("enter")
-	if s := r.Screen(); s.ID != "groups" {
+	if s := r.Screen(); s.ID != "account:0" {
 		t.Error("offered an update that cannot be done")
 	}
 }

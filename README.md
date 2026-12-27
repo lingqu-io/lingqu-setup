@@ -24,21 +24,21 @@ irm https://lingqu.io/setup.ps1 | iex
 ```
 
 ```
- 灵渠接入向导                                                       2/5  分组
+ 灵渠接入向导                                                       1/4  选择
  ────────────────────────────────────────────────────────────────────────────
- 选择要接入的分组
- 可以多选，每个分组用一把密钥。
+ 你想用哪个？
+ 可以多选，每个用一把密钥。
 
- ❯ ○ Claude (官方)        Claude Code   推荐
-   ○ OpenAI (官方)        Codex
-   ○ Antigravity (官方)   Antigravity CLI
-   ○ Claude (Kiro)        Claude Code
+ ❯ ○ Claude   推荐
+   ○ Codex    推荐
+   ○ Antigravity (Gemini)
+   ○ Claude (Kiro)
 ```
 
 ## 怎么用
 
-1. 选用途，向导推荐合适的分组。
-2. 粘贴这个分组的密钥。没有密钥就在向导里打开工作台创建，没有账号可以先[注册](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup)。
+1. 选你想用的：Claude、Codex 或 Antigravity (Gemini)，可以多选。
+2. 粘贴对应分组的密钥。没有密钥就在向导里打开工作台创建，没有账号可以先[注册](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup)。
 3. 选模型和权限。
 4. 看一遍要改的内容，确认后写入，再用客户端发一句话测试。
 

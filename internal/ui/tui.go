@@ -119,7 +119,11 @@ func (m *tui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case doneMsg:
 		return m, m.start(msg())
 	case pricesMsg:
+		before := m.flow.Screen().Cursor
 		msg()
+		if m.cursor == before && len(m.flow.groups) == 0 {
+			m.cursor = m.flow.Screen().Cursor // the suggestion may have changed
+		}
 	case execMsg:
 		return m, m.start(msg.job.After(msg.err))
 	case tea.PasteMsg:
@@ -356,12 +360,12 @@ func (m *tui) rows(s Screen, st styles, paint func(lipgloss.Style, string) []str
 func (m *tui) options(s Screen, st styles, width int) (out []string) {
 	column, rest := 0, 0
 	for _, o := range s.Options {
-		if o.Side != "" {
+		if o.Side+o.Tag != "" {
 			column = max(column, ansi.StringWidth(o.Label))
 			rest = max(rest, ansi.StringWidth(o.Side+o.Tag))
 		}
 	}
-	sides := column+rest+10 <= width // otherwise the tag matters more
+	aligned := column+rest+10 <= width // otherwise the tag matters more
 	for i, o := range s.Options {
 		style, line := st.plain, "  "
 		if i == m.cursor {
@@ -371,8 +375,11 @@ func (m *tui) options(s Screen, st styles, width int) (out []string) {
 			line += map[bool]string{true: "◉ ", false: "○ "}[o.On]
 		}
 		line = style.Render(line + o.Label)
-		if o.Side != "" && sides {
-			line += strings.Repeat(" ", column-ansi.StringWidth(o.Label)+3) + st.soft.Render(o.Side)
+		if o.Side+o.Tag != "" && aligned {
+			line += strings.Repeat(" ", column-ansi.StringWidth(o.Label))
+		}
+		if o.Side != "" && aligned {
+			line += "   " + st.soft.Render(o.Side)
 		}
 		if o.Tag != "" {
 			line += "   " + st.soft.Render(o.Tag)

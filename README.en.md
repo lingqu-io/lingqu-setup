@@ -24,21 +24,21 @@ irm https://lingqu.io/setup.ps1 | iex
 ```
 
 ```
- Lingqu setup                                                     2/5  Groups
+ Lingqu setup                                                     1/4  Choice
  ────────────────────────────────────────────────────────────────────────────
- Choose the groups to set up
- You can pick several. Each group uses its own key.
+ Which do you want to use?
+ You can pick several. Each one uses its own key.
 
- ❯ ○ Claude (Official)        Claude Code   recommended
-   ○ OpenAI (Official)        Codex
-   ○ Antigravity (Official)   Antigravity CLI
-   ○ Claude (Kiro)            Claude Code
+ ❯ ○ Claude   recommended
+   ○ Codex    recommended
+   ○ Antigravity (Gemini)
+   ○ Claude (Kiro)
 ```
 
 ## How it works
 
-1. Say what you will use it for, and the wizard suggests a group.
-2. Paste a key for that group. The wizard can open the console so you can create one. If you have no account yet, [sign up](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup) first.
+1. Pick what you want to use: Claude, Codex or Antigravity (Gemini). You can pick several.
+2. Paste a key for the matching group. The wizard can open the console so you can create one. If you have no account yet, [sign up](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup) first.
 3. Choose the model and permissions.
 4. Read through the changes, confirm, and let the client send one test message.
 

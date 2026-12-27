@@ -51,7 +51,7 @@ type Screen struct {
 }
 
 // Steps is the number of numbered steps.
-const Steps = 5
+const Steps = 4
 
 // Job is work between two screens. Cmd, if set, needs the terminal to itself.
 type Job struct {
@@ -93,7 +93,6 @@ type Flow struct {
 	lang    string
 	screen  string
 	history []string
-	use     string
 	groups  []gateway.Group // ticked; with none, the one under the cursor counts
 	parts   []*part
 	skip    bool // skip Claude Code's permission prompts
@@ -123,7 +122,7 @@ const (
 // NewFlow starts at the menu if there is something to manage, otherwise at the
 // first question.
 func NewFlow(s client.System, g *gateway.Client, open func(string) bool, lang string) *Flow {
-	f := &Flow{System: s, Store: store.Store{Dir: s.State}, Gateway: g, Open: open, Mirror: client.ChinaMirror, lang: lang, screen: "use", skip: !s.IsRoot, envOff: true}
+	f := &Flow{System: s, Store: store.Store{Dir: s.State}, Gateway: g, Open: open, Mirror: client.ChinaMirror, lang: lang, screen: "groups", skip: !s.IsRoot, envOff: true}
 	if f.Store.Configured() {
 		f.screen = "menu"
 		f.skip = f.skip && f.Store.Notes()["permissions"] != "ask"
@@ -229,31 +228,9 @@ func (f *Flow) at() (string, int, *part) {
 	return name, i, f.parts[i]
 }
 
-func recommended(use string) gateway.Group {
-	switch use {
-	case "frontend":
-		return gateway.Antigravity
-	case "budget":
-		return gateway.OpenAI
-	case "self":
-		return ""
-	}
-	return gateway.Claude
-}
-
-// best is the group to suggest: the one for this use, or while that is out of
-// stock the next one that is not.
-func (f *Flow) best() gateway.Group {
-	best := recommended(f.use)
-	if best == "" || !f.catalog.SoldOut(best) {
-		return best
-	}
-	for _, g := range []gateway.Group{gateway.Claude, gateway.OpenAI, gateway.Antigravity} {
-		if !f.catalog.SoldOut(g) {
-			return g
-		}
-	}
-	return ""
+// recommended lists the groups to suggest, except while they are out of stock.
+func (f *Flow) recommended() []gateway.Group {
+	return slices.DeleteFunc([]gateway.Group{gateway.Claude, gateway.OpenAI}, f.catalog.SoldOut)
 }
 
 // waiting names what the part's choice is waiting for: the group or the model
@@ -291,33 +268,30 @@ func (f *Flow) Screen() Screen {
 	case "uninstall":
 		s.Text = f.t("uninstall.text", "path", f.short(f.System.Program))
 		add("yes", "quit")
-	case "use":
-		step(1, "use")
-		add("daily", "complex", "frontend", "budget", "self")
-		for j, o := range s.Options {
-			if o.ID == f.use {
-				s.Cursor = j
-			}
-		}
 	case "groups":
-		step(2, "groups")
+		step(1, "groups")
 		s.Kind = Pick
-		best := f.best()
+		best := f.recommended()
 		// Nothing is ticked in advance: a tick the user did not make would be
 		// set up along with, or instead of, the group they moved to.
-		focus := best
-		if now := f.configured(); best == "" && len(now) > 0 {
+		var focus gateway.Group
+		if now := f.configured(); len(now) > 0 {
 			focus = now[0]
+		} else if len(best) > 0 {
+			focus = best[0]
+		}
+		if g := gateway.Group(f.held); slices.Contains(gateway.Groups, g) {
+			focus = g // back from the question about updating
 		}
 		if len(f.parts) > 0 {
 			focus = f.parts[0].group // back from a later screen
 		}
 		for j, g := range gateway.Groups {
-			o := Option{ID: string(g), Label: f.groupName(g), Side: client.For(g).Name, On: slices.Contains(f.groups, g), Hint: f.t("groups." + string(g))}
+			o := Option{ID: string(g), Label: f.t("groups." + string(g)), On: slices.Contains(f.groups, g), Hint: f.t("groups." + string(g) + ".hint")}
 			if g == focus {
 				s.Cursor = j
 			}
-			if g == best {
+			if slices.Contains(best, g) {
 				o.Tag = f.t("recommended")
 			}
 			if price, ok := f.catalog.Prices[g]; ok {
@@ -330,7 +304,7 @@ func (f *Flow) Screen() Screen {
 			s.Options = append(s.Options, o)
 		}
 	case "which":
-		step(3, "key")
+		step(2, "key")
 		s.Kind = Pick
 		for j, g := range f.configured() {
 			s.Options = append(s.Options, Option{ID: string(g), Label: f.groupName(g), Side: client.For(g).Name, On: slices.Contains(f.groups, g)})
@@ -339,7 +313,7 @@ func (f *Flow) Screen() Screen {
 			}
 		}
 	case "account":
-		step(3, "key")
+		step(2, "key")
 		s.Title = f.t("account.title", "group", f.groupName(p.group))
 		if saved := p.client.SavedKey(f.System); saved != "" && !f.switched(p) {
 			s.Options = append(s.Options, Option{ID: "saved", Label: f.t("account.saved", "key", store.Mask(saved))})
@@ -350,14 +324,14 @@ func (f *Flow) Screen() Screen {
 		}
 		s.Cursor = max(0, slices.IndexFunc(s.Options, func(o Option) bool { return o.ID == p.way }))
 	case "key":
-		step(3, "key")
+		step(2, "key")
 		s.Kind = Secret
 		s.Title = f.t("key.title", "group", f.groupName(p.group))
 		if f.opened != "" {
 			s.Text = f.t("key.opened", "group", f.groupName(p.group), "url", strings.TrimSuffix(f.opened, "&utm_campaign=setup"))
 		}
 	case "model":
-		step(4, "model")
+		step(3, "model")
 		s.Title = f.t("model.title", "client", p.client.Name)
 		s.Options = append(s.Options, Option{ID: "", Label: f.t("model.default", "client", p.client.Name)})
 		if p.client == &client.Codex {
@@ -396,7 +370,7 @@ func (f *Flow) Screen() Screen {
 			}
 		}
 	case "app":
-		step(4, "model")
+		step(3, "model")
 		s.Title = f.t("app.title", "app", p.client.App.Name)
 		s.Text = f.t("app.text", "client", p.client.Name)
 		s.Options = []Option{{ID: "app", Label: f.t("app.app")}, {ID: "both", Label: f.t("app.both", "client", p.client.Name)}}
@@ -404,7 +378,7 @@ func (f *Flow) Screen() Screen {
 			s.Cursor = 1
 		}
 	case "perm":
-		step(4, "model")
+		step(3, "model")
 		if f.System.IsRoot {
 			s.Warn = f.t("perm.root")
 			add("ask")
@@ -417,7 +391,7 @@ func (f *Flow) Screen() Screen {
 			s.Cursor = 1
 		}
 	case "env":
-		step(4, "model")
+		step(3, "model")
 		for _, c := range f.env {
 			where := c.File
 			if where == "" {
@@ -430,7 +404,7 @@ func (f *Flow) Screen() Screen {
 			s.Cursor = 1
 		}
 	case "review":
-		step(5, "review")
+		step(4, "review")
 		rows, err := f.review()
 		s.Rows = rows
 		if err != nil {
@@ -482,7 +456,7 @@ func (f *Flow) Submit(answer string) *Job {
 	f.fail = ""
 	// Asked between two screens: a question that appeared by itself could take
 	// an Enter that was meant for the screen before.
-	if f.latest != "" && (name == "menu" && answer != "restore" || name == "use") {
+	if f.latest != "" && (name == "menu" && answer != "restore" || name == "groups") {
 		f.held = answer
 		return f.goTo("update")
 	}
@@ -506,7 +480,7 @@ func (f *Flow) Submit(answer string) *Job {
 		f.groups, f.parts = nil, nil
 		switch answer {
 		case "change":
-			return f.goTo("use")
+			return f.goTo("groups")
 		case "key":
 			if groups := f.configured(); len(groups) == 1 {
 				return f.changeKeys(groups)
@@ -522,11 +496,6 @@ func (f *Flow) Submit(answer string) *Job {
 		f.Back()
 	case "uninstall":
 		return f.uninstall()
-	case "use":
-		if answer != f.use {
-			f.use, f.groups, f.parts = answer, nil, nil
-		}
-		return f.goTo("groups")
 	case "groups", "which":
 		groups := f.groups
 		if len(groups) == 0 {

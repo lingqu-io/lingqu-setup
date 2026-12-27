@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths-ignore: ["README*.md"] # no test reads them
   pull_request:
+  workflow_call: # from release.yml
 permissions:
   contents: read
 jobs:

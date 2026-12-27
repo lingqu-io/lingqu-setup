@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -95,6 +96,27 @@ func run(args []string) error {
 	}
 	if text := flow.Summary(); text != "" {
 		fmt.Println("\n" + text)
+	}
+	if err != nil || !flow.Updating() {
+		return err
+	}
+	if err := ui.RunUpdate(ctx, flow, os.Stdout); err != nil {
+		return err
+	}
+	return restart(system.Program, plain)
+}
+
+// restart opens the wizard again after an update, as the new version.
+func restart(program string, plain bool) error {
+	cmd := exec.Command(program)
+	if plain {
+		cmd.Args = append(cmd.Args, "--plain")
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		os.Exit(max(1, exit.ExitCode())) // it has said why
 	}
 	return err
 }

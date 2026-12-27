@@ -73,7 +73,12 @@ type part struct {
 	missing bool
 	app     bool // the desktop app is installed
 	appOnly bool // and the command is not wanted
-	trial   *client.Trial
+	// Where the cursor starts on this part's screens: at the answer given
+	// before going back, or at what is in use now.
+	way   string  // to get a key
+	model *string // nil: neither
+	both  bool    // the app and the command
+	trial *client.Trial
 }
 
 // Flow holds the answers and decides what comes next. Its methods are called
@@ -89,13 +94,16 @@ type Flow struct {
 	screen  string
 	history []string
 	use     string
-	groups  []gateway.Group
+	groups  []gateway.Group // ticked; with none, the one under the cursor counts
 	parts   []*part
 	skip    bool // skip Claude Code's permission prompts
 	env     []client.Conflict
 	envOff  bool
 	catalog gateway.Catalog
-	china   bool // install from the mirror
+	china   bool   // install from the mirror
+	latest  string // a newer version of this program, until the user has been asked
+	held    string // the answer that waits meanwhile
+	update  bool   // the user wants it
 	fail    string
 	opened  string // the page the last choice opened, for copying by hand
 	result  []string
@@ -118,7 +126,6 @@ func NewFlow(s client.System, g *gateway.Client, open func(string) bool, lang st
 	f := &Flow{System: s, Store: store.Store{Dir: s.State}, Gateway: g, Open: open, Mirror: client.ChinaMirror, lang: lang, screen: "use", skip: !s.IsRoot, envOff: true}
 	if f.Store.Configured() {
 		f.screen = "menu"
-		f.groups = f.configured()
 		f.skip = f.skip && f.Store.Notes()["permissions"] != "ask"
 	}
 	return f
@@ -155,20 +162,23 @@ func (f *Flow) NextLanguage() {
 }
 
 // Prices loads the public price list in the background, and asks whether to
-// install from the mirror. Without an answer the group screen shows no prices
-// and clients come from their vendors. Uninstalling needs neither.
+// install from the mirror and whether there is a newer version of this program.
+// Without an answer the group screen shows no prices, clients come from their
+// vendors and nobody is asked to update. Uninstalling needs none of it.
 func (f *Flow) Prices() *Job {
 	if f.screen == "uninstall" {
 		return nil
 	}
 	return &Job{Run: func(ctx context.Context) func() *Job {
 		var china bool
+		var latest string
 		var wait sync.WaitGroup
 		wait.Go(func() { china = f.Gateway.MainlandChina(ctx) })
+		wait.Go(func() { latest = f.newVersion(ctx) })
 		catalog, err := f.Gateway.Catalog(ctx)
 		wait.Wait()
 		return func() *Job {
-			f.china = china
+			f.china, f.latest = china, latest
 			if err == nil {
 				f.catalog = catalog
 			}
@@ -192,6 +202,9 @@ func (f *Flow) Back() bool {
 	f.history = f.history[:len(f.history)-1]
 	return true
 }
+
+// Updating reports whether the user has left the wizard to update it.
+func (f *Flow) Updating() bool { return f.update }
 
 // Ended reports whether the result is on screen.
 func (f *Flow) Ended() bool { return f.screen == "done" }
@@ -268,6 +281,10 @@ func (f *Flow) Screen() Screen {
 	switch name {
 	case "menu":
 		add("change", "key", "check", "restore", "quit")
+	case "update":
+		s.Title = f.t("update.title", "version", f.latest)
+		s.Text = f.t("update.text", "current", f.Gateway.Version)
+		add("yes", "no")
 	case "restore":
 		add("yes", "no")
 		s.Cursor = 1
@@ -286,11 +303,22 @@ func (f *Flow) Screen() Screen {
 		step(2, "groups")
 		s.Kind = Pick
 		best := f.best()
+		// Nothing is ticked in advance: a tick the user did not make would be
+		// set up along with, or instead of, the group they moved to.
+		focus := best
+		if now := f.configured(); best == "" && len(now) > 0 {
+			focus = now[0]
+		}
+		if len(f.parts) > 0 {
+			focus = f.parts[0].group // back from a later screen
+		}
 		for j, g := range gateway.Groups {
 			o := Option{ID: string(g), Label: f.groupName(g), Side: client.For(g).Name, On: slices.Contains(f.groups, g), Hint: f.t("groups." + string(g))}
+			if g == focus {
+				s.Cursor = j
+			}
 			if g == best {
 				o.Tag = f.t("recommended")
-				s.Cursor = j
 			}
 			if price, ok := f.catalog.Prices[g]; ok {
 				o.Hint += "\n" + f.t("groups.price", "model", price.Model, "input", dollars(price.Input), "output", dollars(price.Output))
@@ -301,19 +329,26 @@ func (f *Flow) Screen() Screen {
 			}
 			s.Options = append(s.Options, o)
 		}
+	case "which":
+		step(3, "key")
+		s.Kind = Pick
+		for j, g := range f.configured() {
+			s.Options = append(s.Options, Option{ID: string(g), Label: f.groupName(g), Side: client.For(g).Name, On: slices.Contains(f.groups, g)})
+			if len(f.parts) > 0 && f.parts[0].group == g {
+				s.Cursor = j
+			}
+		}
 	case "account":
 		step(3, "key")
 		s.Title = f.t("account.title", "group", f.groupName(p.group))
-		// A key is tied to one group: the saved key of the other Claude group
-		// would go on being billed there.
-		other := slices.ContainsFunc(f.configured(), func(g gateway.Group) bool { return g != p.group && client.For(g) == p.client })
-		if saved := p.client.SavedKey(f.System); saved != "" && !other {
+		if saved := p.client.SavedKey(f.System); saved != "" && !f.switched(p) {
 			s.Options = append(s.Options, Option{ID: "saved", Label: f.t("account.saved", "key", store.Mask(saved))})
 		}
 		add("paste", "create")
 		if i == 0 && len(s.Options) == 2 {
 			add("register")
 		}
+		s.Cursor = max(0, slices.IndexFunc(s.Options, func(o Option) bool { return o.ID == p.way }))
 	case "key":
 		step(3, "key")
 		s.Kind = Secret
@@ -356,7 +391,7 @@ func (f *Flow) Screen() Screen {
 			}
 		}
 		for j, o := range s.Options {
-			if o.ID == p.setup.Model && o.ID != "" {
+			if p.model != nil && o.ID == *p.model {
 				s.Cursor = j
 			}
 		}
@@ -365,6 +400,9 @@ func (f *Flow) Screen() Screen {
 		s.Title = f.t("app.title", "app", p.client.App.Name)
 		s.Text = f.t("app.text", "client", p.client.Name)
 		s.Options = []Option{{ID: "app", Label: f.t("app.app")}, {ID: "both", Label: f.t("app.both", "client", p.client.Name)}}
+		if p.both {
+			s.Cursor = 1
+		}
 	case "perm":
 		step(4, "model")
 		if f.System.IsRoot {
@@ -388,6 +426,9 @@ func (f *Flow) Screen() Screen {
 			s.Rows = append(s.Rows, c.Name+"  "+f.short(where))
 		}
 		add("off", "keep")
+		if !f.envOff {
+			s.Cursor = 1
+		}
 	case "review":
 		step(5, "review")
 		rows, err := f.review()
@@ -439,18 +480,40 @@ func (f *Flow) Toggle(id string) {
 func (f *Flow) Submit(answer string) *Job {
 	name, i, p := f.at()
 	f.fail = ""
+	// Asked between two screens: a question that appeared by itself could take
+	// an Enter that was meant for the screen before.
+	if f.latest != "" && (name == "menu" && answer != "restore" || name == "use") {
+		f.held = answer
+		return f.goTo("update")
+	}
 	switch name {
+	case "update":
+		f.latest = ""
+		if answer == "yes" {
+			f.update = true
+			return nil
+		}
+		f.Back()
+		return f.Submit(f.held)
 	case "menu":
+		if answer == "restore" {
+			return f.goTo("restore")
+		}
+		if err := f.Store.Check(); err != nil {
+			f.fail = f.t("menu.broken", "error", err.Error(), "command", f.self(), "dir", f.short(f.System.State)+"/backups")
+			return nil
+		}
+		f.groups, f.parts = nil, nil
 		switch answer {
 		case "change":
 			return f.goTo("use")
 		case "key":
-			f.begin()
-			return f.goTo("account:0")
+			if groups := f.configured(); len(groups) == 1 {
+				return f.changeKeys(groups)
+			}
+			return f.goTo("which")
 		case "check":
 			return f.check()
-		case "restore":
-			return f.goTo("restore")
 		}
 	case "restore":
 		if answer == "yes" {
@@ -461,21 +524,21 @@ func (f *Flow) Submit(answer string) *Job {
 		return f.uninstall()
 	case "use":
 		if answer != f.use {
-			f.use = answer
-			if best := f.best(); best != "" {
-				f.groups = []gateway.Group{best}
-			}
+			f.use, f.groups, f.parts = answer, nil, nil
 		}
 		return f.goTo("groups")
-	case "groups":
-		if len(f.groups) == 0 {
-			f.fail = f.t("groups.none")
-			return nil
+	case "groups", "which":
+		groups := f.groups
+		if len(groups) == 0 {
+			groups = []gateway.Group{gateway.Group(answer)}
 		}
-		f.begin()
+		if name == "which" {
+			return f.changeKeys(groups)
+		}
+		f.begin(groups)
 		return f.goTo("account:0")
 	case "account":
-		f.opened = ""
+		f.opened, p.way = "", answer
 		switch answer {
 		case "saved":
 			return f.verify(p, p.client.SavedKey(f.System))
@@ -496,13 +559,13 @@ func (f *Flow) Submit(answer string) *Job {
 		}
 		return f.verify(p, answer)
 	case "model":
-		p.setup.Model, p.appOnly = answer, false
+		p.setup.Model, p.model, p.appOnly = answer, &answer, false
 		if _, found := p.client.Find(f.System); p.app && !found {
 			return f.goTo(fmt.Sprintf("app:%d", i))
 		}
 		return f.afterPart(i)
 	case "app":
-		p.appOnly = answer == "app"
+		p.appOnly, p.both = answer == "app", answer == "both"
 		return f.afterPart(i)
 	case "perm":
 		f.skip = answer == "skip"
@@ -521,14 +584,33 @@ func (f *Flow) Submit(answer string) *Job {
 	return nil
 }
 
-// begin lines up one part per chosen group, in display order.
-func (f *Flow) begin() {
+// begin lines up one part per group, in display order.
+func (f *Flow) begin(groups []gateway.Group) {
 	f.parts = nil
 	for _, g := range gateway.Groups {
-		if slices.Contains(f.groups, g) {
-			f.parts = append(f.parts, &part{group: g, client: client.For(g), setup: client.Setup{Group: g}, app: client.For(g).HasApp(f.System)})
+		if slices.Contains(groups, g) {
+			p := &part{group: g, client: client.For(g), setup: client.Setup{Group: g}, app: client.For(g).HasApp(f.System)}
+			if model := p.client.SavedModel(f.System); model != "" && !f.switched(p) {
+				p.model = &model
+			}
+			f.parts = append(f.parts, p)
 		}
 	}
+}
+
+// changeKeys goes through the groups with new keys in mind.
+func (f *Flow) changeKeys(groups []gateway.Group) *Job {
+	f.begin(groups)
+	for _, p := range f.parts {
+		p.way = "paste"
+	}
+	return f.goTo("account:0")
+}
+
+// switched reports whether the part's client is set up for the other Claude
+// group. A key is tied to one group and would go on being billed there.
+func (f *Flow) switched(p *part) bool {
+	return slices.ContainsFunc(f.configured(), func(g gateway.Group) bool { return g != p.group && client.For(g) == p.client })
 }
 
 // verify asks the gateway for the key's models, which also shows whether the
@@ -910,7 +992,7 @@ func (f *Flow) self() string {
 
 // check tries the clients set up earlier with the settings they have now.
 func (f *Flow) check() *Job {
-	f.begin()
+	f.begin(f.configured())
 	for _, p := range f.parts {
 		_, found := p.client.Find(f.System)
 		p.appOnly = !found && p.app

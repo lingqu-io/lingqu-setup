@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestUpdate(t *testing.T) {
@@ -61,5 +63,70 @@ func TestUpdate(t *testing.T) {
 				t.Errorf("program %q, output:\n%s", data, out.String())
 			}
 		})
+	}
+}
+
+func TestNewVersionIsOffered(t *testing.T) {
+	r := newRig(t, false)
+	start := func(current, latest string) *tui {
+		r.script = "version='" + latest + "'\n"
+		r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+		r.Gateway.Version = current
+		m := r.openTUI()
+		m.Update(pricesMsg(r.Prices().Run(context.Background())))
+		return m
+	}
+
+	// The screen the user is on stays; the question comes after it.
+	m := start("1.2.1", "1.3.0")
+	if s := r.Screen(); s.ID != "use" {
+		t.Fatalf("on %s", s.ID)
+	}
+	m.press("down", "enter")
+	s := r.Screen()
+	if s.ID != "update" || !strings.Contains(s.Title, "1.3.0") || !strings.Contains(s.Text, "1.2.1") {
+		t.Fatalf("screen = %+v", s)
+	}
+	// Skipping goes on with the answer given before, and does not ask again.
+	m.press("down", "enter")
+	if s := r.Screen(); s.ID != "groups" || r.use != "complex" || r.Updating() {
+		t.Errorf("on %s, use %q", s.ID, r.use)
+	}
+	m.press("esc", "enter")
+	if s := r.Screen(); s.ID != "groups" {
+		t.Errorf("asked again: %s", s.ID)
+	}
+
+	m = start("1.2.1", "1.3.0")
+	m.press("enter")
+	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); !r.Updating() || cmd == nil || cmd() != tea.Quit() {
+		t.Error("agreeing does not leave the wizard to update it")
+	}
+
+	for _, latest := range []string{"1.2.1", "1.2.0"} {
+		start("1.2.1", latest).press("enter")
+		if s := r.Screen(); s.ID != "groups" {
+			t.Errorf("%s was offered to 1.2.1", latest)
+		}
+	}
+	// The install script would not replace a program that is somewhere else.
+	r.System.Program = filepath.Join(r.home, "bin", "claude")
+	start("1.2.1", "1.3.0").press("enter")
+	if s := r.Screen(); s.ID != "groups" {
+		t.Error("offered an update that cannot be done")
+	}
+}
+
+// The menu asks as well, but not somebody who wants the old settings back.
+func TestMenuOffersTheNewVersion(t *testing.T) {
+	r := newRig(t, false)
+	r.twoClients()
+	r.latest = "1.3.0"
+	r.answer("menu", "restore")
+	r.answer("restore", "no")
+	r.answer("menu", "key")
+	r.answer("update", "no")
+	if s := r.Screen(); s.ID != "which" {
+		t.Errorf("on %s", s.ID)
 	}
 }

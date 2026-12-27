@@ -41,6 +41,17 @@ env -i HOME="$home" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin "$home/.lo
 [ "$(env -i HOME="$home" "$home/.local/bin/lingqu" version)" = "lingqu 0.0.1" ]
 [ "$(ls -A "$home")" = .local ] && [ "$(ls -A "$home/.local/bin")" = lingqu ]
 
+# Agreeing to the update in the wizard installs it and opens the new version.
+CGO_ENABLED=0 go build -tags fakegateway -ldflags '-X main.version=0.0.0' -o "$home/.local/bin/lingqu" .
+cat >"$work/site/setup.sh" <<'EOF'
+version='0.0.1'
+rm "$HOME/.local/bin/lingqu"
+printf '#!/bin/sh\necho "opened again: $*"\n' >"$HOME/.local/bin/lingqu"
+chmod 755 "$HOME/.local/bin/lingqu"
+EOF
+printf '1\n1\n' | env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$home/.local/bin/lingqu" --plain >"$work/out" 2>&1 || { cat "$work/out" >&2; exit 1; }
+[ "$(tail -n 1 "$work/out")" = 'opened again: --plain' ]
+
 # A mention in a comment is not a PATH entry.
 mkdir "$work/comment"
 echo '# ~/.local/bin is not on PATH yet' >"$work/comment/.zshrc"

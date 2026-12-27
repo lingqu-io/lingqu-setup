@@ -29,7 +29,7 @@ irm https://lingqu.io/setup.ps1 | iex
  选择要接入的分组
  可以多选，每个分组用一把密钥。
 
- ❯ ◉ Claude (官方)        Claude Code   推荐
+ ❯ ○ Claude (官方)        Claude Code   推荐
    ○ OpenAI (官方)        Codex
    ○ Antigravity (官方)   Antigravity CLI
    ○ Claude (Kiro)        Claude Code
@@ -68,7 +68,7 @@ irm https://lingqu.io/setup.ps1 | iex
 | Antigravity (官方) | Antigravity CLI | `~/.gemini/config/config.json`、`~/.gemini/antigravity-cli/settings.json` |
 
 - 只改接入需要的几项，其他设置、注释和顺序都保留。
-- 接入 Codex 时，向导默认移除 `config.toml` 顶层的 `model` 设置，让 Codex 自己选模型。你指定了型号，向导才会把它写入这一项。
+- 接入 Codex 时，向导默认移除 `config.toml` 顶层的 `model` 设置，让 Codex 自己选模型。你指定了型号，向导才会把它写入这一项；再次运行时，默认沿用现在的型号。
 - 如果终端启动文件或 Windows 用户环境变量里有会影响新配置的变量，向导会列出来，你同意后才关闭。
 - 原文件、改动记录、Codex 的密钥和 Claude 桌面版的导入文件放在 `~/.config/lingqu/`，Windows 是 `%APPDATA%\lingqu`。
 - 恢复时，你自己后来改过的设置会保留。如果改的正是向导写过的项，或文件已经删了，原文件的备份也会留下，向导会告诉你位置。
@@ -90,7 +90,7 @@ irm https://lingqu.io/setup.ps1 | iex
 - 安装脚本从本仓库的 GitHub 发布页下载程序。脚本里写着每个文件的 SHA-256，对不上就不安装。
 - 从中国大陆访问时，向导从 npm 的国内镜像下载 Claude Code 和 Codex。那是厂商发布到 npm 的同一份程序，向导核对 npm 的签名和 SHA-512，对不上就不安装。是否来自中国大陆由 `lingqu.io` 按访问线路判断。Antigravity CLI 没有发布到 npm，仍用官方安装命令。
 - Claude 桌面版导入后改走灵渠，不再用你登录的 Claude 账号。它第一次用时从 `downloads.claude.ai` 下载组件，在中国大陆可能连不上。
-- `lingqu update` 从 `lingqu.io` 读取同一个安装脚本，有新版本才运行它，下载和核对的方式与安装时相同。
+- 打开向导时，它从 `lingqu.io` 读取同一个安装脚本，看有没有新版本。你同意更新，或自己运行 `lingqu update`，才会运行这个脚本；下载和核对的方式与安装时相同。
 - 发布页上的程序由本仓库的 GitHub Actions 构建。可以自己核对装好的程序：
 
   ```sh
@@ -99,13 +99,15 @@ irm https://lingqu.io/setup.ps1 | iex
 
 ## 更新
 
+有新版本时，向导会问你要不要更新，可以跳过。也可以自己运行：
+
 ```sh
 lingqu update
 ```
 
 只更换向导程序，不改你的配置。没有新版本时什么也不做。Windows 上，旧程序会移到临时文件夹，下次更新或卸载时删除。
 
-1.0.0 版没有这个命令，重新运行开头的安装命令即可更新。
+1.2.0 和更早的版本不会主动询问。1.0.0 版也没有这个命令，重新运行开头的安装命令即可更新。
 
 ## 卸载
 

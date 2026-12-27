@@ -35,7 +35,8 @@ type rig struct {
 	t      *testing.T
 	home   string
 	opened []string
-	china  bool // what the website says about the connection
+	china  bool   // what the website says about the connection
+	script string // the install script on the website
 }
 
 func newRig(t *testing.T, locked bool) *rig {
@@ -47,6 +48,10 @@ func newRig(t *testing.T, locked bool) *rig {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/site-config" {
 			_, _ = fmt.Fprintf(w, `{"mainland_china":%v}`, rig.china)
+			return
+		}
+		if r.URL.Path == "/setup.sh" && rig.script != "" {
+			_, _ = w.Write([]byte(rig.script))
 			return
 		}
 		models := map[string]string{
@@ -92,11 +97,15 @@ func newRig(t *testing.T, locked bool) *rig {
 	return r
 }
 
-// answer submits and runs everything that follows from it.
+// answer submits and runs everything that follows from it. On the group screen
+// an empty answer is Enter without moving the cursor.
 func (r *rig) answer(want string, answer string) {
 	r.t.Helper()
 	if got := r.Screen().ID; got != want {
 		r.t.Fatalf("on screen %q, expected %q (%s)", got, want, r.Screen().Fail)
+	}
+	if s := r.Screen(); want == "groups" && answer == "" {
+		answer = s.Options[s.Cursor].ID
 	}
 	for job := r.Submit(answer); job != nil; {
 		if job.Cmd != nil {
@@ -122,9 +131,10 @@ func (r *rig) settings() map[string]any {
 func TestWholeWizardThenRestore(t *testing.T) {
 	r := newRig(t, false)
 	r.answer("use", "daily")
-	if s := r.Screen(); !s.Options[0].On || s.Options[0].Tag == "" {
+	if s := r.Screen(); s.Cursor != 0 || s.Options[0].On || s.Options[0].Tag == "" {
 		t.Errorf("Claude is not suggested: %+v", s.Options)
 	}
+	r.Toggle("claude")
 	r.Toggle("openai")
 	r.answer("groups", "")
 	r.answer("account:0", "register")
@@ -168,8 +178,8 @@ func TestWholeWizardThenRestore(t *testing.T) {
 
 	// The next run starts at the menu and can undo everything.
 	again := NewFlow(r.System, r.Gateway, r.Open, "en")
-	if again.Screen().ID != "menu" || len(again.groups) != 2 {
-		t.Fatalf("second run: %s %v", again.Screen().ID, again.groups)
+	if again.Screen().ID != "menu" || len(again.configured()) != 2 {
+		t.Fatalf("second run: %s %v", again.Screen().ID, again.configured())
 	}
 	r.Flow = again
 	r.answer("menu", "check")
@@ -367,8 +377,8 @@ func TestOutOfStock(t *testing.T) {
 	r.catalog = stock
 	r.answer("menu", "change")
 	r.answer("use", "daily")
-	if !slices.Equal(r.groups, []gateway.Group{gateway.OpenAI}) {
-		t.Errorf("suggested %v", r.groups)
+	if s := r.Screen(); s.Options[s.Cursor].ID != "openai" || s.Options[s.Cursor].Tag != "推荐" {
+		t.Errorf("suggested %+v", s.Options[s.Cursor])
 	}
 }
 
@@ -500,6 +510,7 @@ func TestFailedWriteIsExplained(t *testing.T) {
 func TestClaudeGroupsExcludeEachOther(t *testing.T) {
 	r := newRig(t, false)
 	r.answer("use", "daily")
+	r.Toggle("claude")
 	r.Toggle("kiro")
 	if !slices.Equal(r.groups, []gateway.Group{gateway.Kiro}) {
 		t.Errorf("groups = %v", r.groups)
@@ -541,6 +552,7 @@ func TestDesktopAppsNeedNoCommand(t *testing.T) {
 	r.installApps()
 	r.removeCommands()
 	r.answer("use", "daily")
+	r.Toggle("claude")
 	r.Toggle("openai")
 	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"app:0", "app"}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", ""}, {"app:1", "app"}} {
 		r.answer(a[0], a[1])
@@ -585,6 +597,7 @@ func TestDesktopAppsBesideCommands(t *testing.T) {
 	r := newRig(t, false)
 	r.installApps()
 	r.answer("use", "daily")
+	r.Toggle("claude")
 	r.Toggle("openai")
 	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", ""}, {"perm", "skip"}, {"review", "try"}} {
 		r.answer(a[0], a[1])
@@ -688,6 +701,8 @@ func TestScreensFit(t *testing.T) {
 			}
 			for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "register"}, {"key:0", openaiKey}, {"key:0", claudeKey}, {"model:0", ""}, {"account:1", "create"}, {"key:1", openaiKey}, {"model:1", "gpt-6.2-sol"}, {"perm", "skip"}, {"review", "write"}} {
 				if a[0] == "groups" {
+					check()
+					r.Toggle("claude")
 					r.Toggle("openai")
 					check()
 					r.catalog.Prices = map[gateway.Group]gateway.Price{gateway.OpenAI: {Model: "gpt-6.2-sol", Input: 0.4, Output: 2}}
@@ -705,6 +720,9 @@ func TestScreensFit(t *testing.T) {
 					m.enter()
 				}
 			}
+			check()
+			r.screen, r.latest = "update", "10.20.30"
+			m.enter()
 			check()
 			r.StartUninstall()
 			m.enter()
@@ -734,33 +752,267 @@ func TestWrapped(t *testing.T) {
 	}
 }
 
-func TestKeyboard(t *testing.T) {
-	r := newRig(t, false)
-	m := &tui{flow: r.Flow, ctx: context.Background(), cancel: func() {}, dark: true}
-	m.enter()
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	press := func(keys ...string) {
-		for _, key := range keys {
-			msg := map[string]tea.KeyPressMsg{
-				"enter": {Code: tea.KeyEnter}, "down": {Code: tea.KeyDown}, "esc": {Code: tea.KeyEscape}, "space": {Code: tea.KeySpace, Text: " "},
-			}[key]
-			if msg.Code == 0 {
-				msg = tea.KeyPressMsg{Code: rune(key[0]), Text: key}
-			}
-			_, cmd := m.Update(msg)
-			for cmd != nil { // run background work to its end
-				switch out := cmd().(type) {
-				case tea.BatchMsg:
-					cmd = out[0]
-				case doneMsg:
-					_, cmd = m.Update(out)
-				default:
-					cmd = nil
-				}
+// press sends keys to the interface and runs the work they start to its end.
+func (m *tui) press(keys ...string) {
+	for _, key := range keys {
+		msg := map[string]tea.KeyPressMsg{
+			"enter": {Code: tea.KeyEnter}, "up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "esc": {Code: tea.KeyEscape}, "space": {Code: tea.KeySpace, Text: " "},
+		}[key]
+		if msg.Code == 0 {
+			msg = tea.KeyPressMsg{Code: rune(key[0]), Text: key}
+		}
+		_, cmd := m.Update(msg)
+		for cmd != nil {
+			switch out := cmd().(type) {
+			case tea.BatchMsg:
+				cmd = out[0]
+			case doneMsg:
+				_, cmd = m.Update(out)
+			default:
+				cmd = nil
 			}
 		}
 	}
-	press("enter", "down", "space", "enter", "enter")
+}
+
+// openTUI starts the interface in an 80 by 24 window.
+func (r *rig) openTUI() *tui {
+	m := &tui{flow: r.Flow, ctx: context.Background(), cancel: func() {}, dark: true}
+	m.enter()
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	return m
+}
+
+// The next screen must be about the group the user went to, whether they press
+// Enter on it or tick it first.
+func TestGroupUnderTheCursorIsChosen(t *testing.T) {
+	r := newRig(t, false)
+	m := r.openTUI()
+	chosen := func(want ...gateway.Group) {
+		t.Helper()
+		var got []gateway.Group
+		for _, p := range r.parts {
+			got = append(got, p.group)
+		}
+		if s := r.Screen(); s.ID != "account:0" || !slices.Equal(got, want) || !strings.Contains(s.Title, r.groupName(want[0])) {
+			t.Errorf("%s %q is about %v, expected %v", s.ID, s.Title, got, want)
+		}
+	}
+	m.press("enter", "down", "down", "enter")
+	chosen(gateway.Antigravity)
+	m.press("esc", "enter") // the cursor is still there
+	chosen(gateway.Antigravity)
+	m.press("esc", "up", "enter")
+	chosen(gateway.OpenAI)
+	m.press("esc", "down", "space", "enter")
+	chosen(gateway.Antigravity)
+	m.press("esc", "up", "up", "space", "enter")
+	chosen(gateway.Claude, gateway.Antigravity)
+	m.press("esc", "esc", "down", "down", "enter", "enter") // another use starts over
+	chosen(gateway.Antigravity)
+}
+
+// Looking at the groups and going back must not change what the menu is about.
+func TestMenuKeepsToConfiguredGroups(t *testing.T) {
+	r := newRig(t, false)
+	for _, a := range [][2]string{{"use", "budget"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", openaiKey}, {"model:0", ""}, {"review", "write"}} {
+		r.answer(a[0], a[1])
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	r.answer("menu", "change")
+	r.answer("use", "daily")
+	r.Toggle("claude")
+	r.Back()
+	r.Back()
+	r.answer("menu", "key")
+	if s := r.Screen(); len(r.parts) != 1 || !strings.Contains(s.Title, "OpenAI (官方)") {
+		t.Errorf("%d parts, %q", len(r.parts), s.Title)
+	}
+}
+
+// enter answers the current screen the way Enter does, without moving.
+func (r *rig) enter(want string) {
+	r.t.Helper()
+	s := r.Screen()
+	r.answer(want, s.Options[s.Cursor].ID)
+}
+
+// twoClients sets up Claude Code and Codex, each with a model of its own.
+func (r *rig) twoClients() {
+	r.t.Helper()
+	r.answer("use", "self")
+	r.Toggle("claude")
+	r.Toggle("openai")
+	for _, a := range [][2]string{{"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", "claude-fable-5-2"}, {"account:1", "paste"}, {"key:1", openaiKey}, {"model:1", "gpt-6.1-sol"}, {"perm", "ask"}, {"review", "write"}} {
+		r.answer(a[0], a[1])
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+}
+
+// models are the ones Claude Code and Codex are set to.
+func (r *rig) models() [2]string {
+	return [2]string{client.ClaudeCode.SavedModel(r.System), client.Codex.SavedModel(r.System)}
+}
+
+// Pressing Enter all the way through a later run changes nothing.
+func TestLaterRunsKeepTheModel(t *testing.T) {
+	r := newRig(t, false)
+	r.twoClients()
+	want := [2]string{"claude-fable-5-2", "gpt-6.1-sol"}
+	if got := r.models(); got != want {
+		t.Fatalf("models = %v", got)
+	}
+	r.answer("menu", "change")
+	r.answer("use", "self")
+	r.Toggle("claude")
+	r.Toggle("openai")
+	for _, screen := range []string{"groups", "account:0", "model:0", "account:1", "model:1", "perm"} {
+		r.enter(screen)
+	}
+	if rows := r.Screen().Rows; !slices.Equal(rows, []string{r.t2("review.same")}) {
+		t.Errorf("about to change %q", rows)
+	}
+	r.answer("review", "write")
+	if got := r.models(); got != want {
+		t.Errorf("models = %v", got)
+	}
+
+	// The default can still be chosen, and is remembered on the way back.
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	for _, a := range [][2]string{{"menu", "change"}, {"use", "budget"}, {"groups", ""}, {"account:0", "saved"}, {"model:0", ""}} {
+		r.answer(a[0], a[1])
+	}
+	r.Back()
+	if s := r.Screen(); s.ID != "model:0" || s.Cursor != 0 {
+		t.Errorf("back on %s, option %d", s.ID, s.Cursor)
+	}
+
+	// The model goes with the group: the other Claude group has its own prices.
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	for _, a := range [][2]string{{"menu", "change"}, {"use", "self"}, {"groups", "kiro"}} {
+		r.answer(a[0], a[1])
+	}
+	if r.parts[0].model != nil {
+		t.Errorf("took %q over to another group", *r.parts[0].model)
+	}
+}
+
+// Fable for a locked account is a way out, not the user's choice.
+func TestLockedAccountGoesBackToTheDefault(t *testing.T) {
+	r := newRig(t, true)
+	for _, a := range [][2]string{{"use", "daily"}, {"groups", ""}, {"account:0", "paste"}, {"key:0", claudeKey}, {"model:0", ""}, {"perm", "ask"}, {"review", "try"}} {
+		r.answer(a[0], a[1])
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	r.answer("menu", "key")
+	r.answer("account:0", "saved")
+	if s := r.Screen(); s.ID != "model:0" || s.Options[s.Cursor].ID != "" {
+		t.Errorf("%s suggests %+v", s.ID, s.Options[s.Cursor])
+	}
+}
+
+func TestChangeOneKeyOfSeveral(t *testing.T) {
+	r := newRig(t, false)
+	r.twoClients()
+	m := r.openTUI()
+	m.press("down", "enter")
+	if s := r.Screen(); s.ID != "which" || len(s.Options) != 2 || s.Text == "" {
+		t.Fatalf("screen = %+v", s)
+	}
+	m.press("down", "enter")
+	s := r.Screen()
+	if s.ID != "account:0" || len(r.parts) != 1 || !strings.Contains(s.Title, "OpenAI (官方)") || s.Options[s.Cursor].ID != "paste" {
+		t.Fatalf("screen = %+v", s)
+	}
+	m.press("esc")
+	if s := r.Screen(); s.ID != "which" || s.Options[m.cursor].ID != "openai" {
+		t.Errorf("back on %s, option %d", s.ID, m.cursor)
+	}
+	r.Toggle("claude")
+	r.Toggle("openai")
+	r.answer("which", "")
+	if len(r.parts) != 2 {
+		t.Errorf("ticked two groups, got %d", len(r.parts))
+	}
+
+	// The group left alone is still set up afterwards.
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	for _, a := range [][2]string{{"menu", "key"}, {"which", "openai"}, {"account:0", "paste"}, {"key:0", openaiKey}} {
+		r.answer(a[0], a[1])
+	}
+	r.enter("model:0")
+	r.answer("review", "write")
+	if got := r.configured(); !slices.Equal(got, []gateway.Group{gateway.Claude, gateway.OpenAI}) || r.models() != [2]string{"claude-fable-5-2", "gpt-6.1-sol"} {
+		t.Errorf("groups %v, models %v", got, r.models())
+	}
+}
+
+// Going back shows the answer that was given, not the usual suggestion.
+func TestBackKeepsTheAnswer(t *testing.T) {
+	r := newRig(t, false)
+	if err := os.WriteFile(filepath.Join(r.home, ".zshrc"), []byte("export ANTHROPIC_MODEL=x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.installApps()
+	r.removeCommands()
+	answers := [][2]string{{"use", "budget"}, {"groups", "claude"}, {"account:0", "create"}, {"key:0", claudeKey}, {"model:0", "claude-fable-5-2"}, {"app:0", "both"}, {"perm", "ask"}, {"env", "keep"}}
+	for _, a := range answers {
+		r.answer(a[0], a[1])
+	}
+	for _, a := range slices.Backward(answers) {
+		r.Back()
+		if s := r.Screen(); s.ID != a[0] || s.Kind != Secret && s.Options[s.Cursor].ID != a[1] {
+			t.Errorf("back on %s, option %d, expected %v", s.ID, s.Cursor, a)
+		}
+	}
+}
+
+// Without the record nothing can be written. The menu says so at once.
+func TestBrokenRecord(t *testing.T) {
+	r := newRig(t, false)
+	r.twoClients()
+	record := filepath.Join(r.home, "state", "state.json")
+	if err := os.WriteFile(record, []byte(`{"version":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range languages {
+		for _, answer := range []string{"change", "key", "check"} {
+			r.Flow = NewFlow(r.System, r.Gateway, r.Open, lang)
+			m := r.openTUI()
+			r.answer("menu", answer)
+			if s := r.Screen(); s.ID != "menu" || !strings.Contains(s.Fail, record) || !strings.Contains(s.Fail, "~/state/backups") {
+				t.Errorf("%s %s: %s %q", lang, answer, s.ID, s.Fail)
+			}
+			if view := ansi.Strip(m.draw()); strings.Contains(view, r.t2("small")) || !strings.Contains(view, "❯") {
+				t.Errorf("%s: does not fit:\n%s", lang, view)
+			}
+		}
+	}
+	r.answer("menu", "restore")
+	r.answer("restore", "yes")
+	if r.ok || !strings.Contains(r.Summary(), record) {
+		t.Errorf("summary:\n%s", r.Summary())
+	}
+
+	// Moving the file away, as advised, gives a fresh start.
+	if err := os.Rename(record, record+".old"); err != nil {
+		t.Fatal(err)
+	}
+	r.Flow = NewFlow(r.System, r.Gateway, r.Open, "zh")
+	r.answer("use", "budget")
+	for _, screen := range []string{"groups", "account:0", "model:0"} {
+		r.enter(screen)
+	}
+	r.answer("review", "write")
+	if !r.Ended() || r.Store.Check() != nil {
+		t.Errorf("on %s: %v", r.Screen().ID, r.Store.Check())
+	}
+}
+
+func TestKeyboard(t *testing.T) {
+	r := newRig(t, false)
+	m := r.openTUI()
+	m.press("enter", "space", "down", "space", "enter", "enter")
 	if r.screen != "key:0" {
 		t.Fatalf("screen = %s", r.screen)
 	}
@@ -768,11 +1020,11 @@ func TestKeyboard(t *testing.T) {
 	if view := m.draw(); strings.Contains(view, "sk-") || m.secret != claudeKey {
 		t.Errorf("the key shows on screen or was read wrong:\n%s", view)
 	}
-	press("enter")
+	m.press("enter")
 	if r.screen != "model:0" || m.busy != "" {
 		t.Fatalf("screen = %s, busy = %q, fail = %s", r.screen, m.busy, r.fail)
 	}
-	press("esc", "esc", "esc", "l")
+	m.press("esc", "esc", "esc", "l")
 	if r.screen != "groups" || r.lang != "en" || m.secret != "" {
 		t.Errorf("screen = %s, language = %s", r.screen, r.lang)
 	}

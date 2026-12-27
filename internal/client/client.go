@@ -69,6 +69,7 @@ type Client struct {
 	App               App
 	changes           func(System, Setup) []store.Change
 	saved             func(System) string // the Lingqu key in its configuration
+	model             func(System) string // the model pinned next to it
 	try               func(model string) []string
 }
 
@@ -94,6 +95,15 @@ func (c *Client) Changes(s System, setup Setup) []store.Change {
 
 // SavedKey returns the Lingqu key already in the client's configuration.
 func (c *Client) SavedKey(s System) string { return c.saved(s) }
+
+// SavedModel returns the model the client is set to use with Lingqu. It is
+// empty when the client follows its own default.
+func (c *Client) SavedModel(s System) string {
+	if c.saved(s) == "" {
+		return ""
+	}
+	return c.model(s)
+}
 
 // Find locates the installed program, also where a fresh installation puts it
 // before the terminal has picked up the new PATH.

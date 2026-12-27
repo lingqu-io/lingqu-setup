@@ -28,6 +28,7 @@ var Agy = Client{
 		}
 		return store.Value(agyConfig(s), store.JSON, "gateway.apiKey")
 	},
+	model: func(s System) string { return store.Value(agyConfig(s), store.JSON, "models.defaultModelId") },
 	try: func(model string) []string {
 		args := []string{"-p", Prompt}
 		if model != "" {

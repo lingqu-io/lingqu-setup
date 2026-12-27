@@ -35,7 +35,7 @@ func RunPlain(ctx context.Context, f *Flow, in *os.File, out io.Writer) error {
 	if job := f.Prices(); job != nil {
 		p.do(ctx, job)
 	}
-	for !f.Ended() {
+	for !f.Ended() && !f.Updating() {
 		if err := p.ask(ctx); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil

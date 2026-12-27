@@ -296,3 +296,45 @@ func TestHasApp(t *testing.T) {
 		}
 	}
 }
+
+// A model counts as the user's only while the client points at Lingqu.
+func TestSavedModel(t *testing.T) {
+	for _, c := range []*Client{&ClaudeCode, &Codex, &Agy} {
+		s, st := system(t, nil)
+		if got := c.SavedModel(s); got != "" {
+			t.Errorf("%s: %q before anything is set up", c.ID, got)
+		}
+		apply(t, s, st, c, Setup{Model: "some-model"})
+		if got := c.SavedModel(s); got != "some-model" {
+			t.Errorf("%s: model = %q", c.ID, got)
+		}
+		apply(t, s, st, c, Setup{})
+		if got := c.SavedModel(s); got != "" {
+			t.Errorf("%s: %q after going back to the default", c.ID, got)
+		}
+	}
+	for name, elsewhere := range map[string]struct {
+		c          *Client
+		path, data string
+	}{
+		"claude": {&ClaudeCode, ".claude/settings.json", `{"env":{"ANTHROPIC_BASE_URL":"https://other.example","ANTHROPIC_AUTH_TOKEN":"sk-x","ANTHROPIC_MODEL":"m"}}`},
+		"codex":  {&Codex, ".codex/config.toml", "model_provider = \"other\"\nmodel = \"m\"\n"},
+		"agy":    {&Agy, ".gemini/config/config.json", `{"gateway":{"url":"https://other.example","apiKey":"sk-x"},"models":{"defaultModelId":"m"}}`},
+	} {
+		s, _ := system(t, map[string]string{elsewhere.path: elsewhere.data, "state/keys/openai.key": key})
+		if got := elsewhere.c.SavedModel(s); got != "" {
+			t.Errorf("%s: took another provider's model: %q", name, got)
+		}
+	}
+
+	// Both pins alike are the wizard's own; a different second one is not.
+	s, st := system(t, nil)
+	apply(t, s, st, &ClaudeCode, Setup{Model: "claude-fable-5-2", Fable: true})
+	if got := ClaudeCode.SavedModel(s); got != "" {
+		t.Errorf("took the way around a locked account for a choice: %q", got)
+	}
+	s, _ = system(t, map[string]string{".claude/settings.json": `{"env":{"ANTHROPIC_BASE_URL":"` + gateway.API + `","ANTHROPIC_AUTH_TOKEN":"` + key + `","ANTHROPIC_MODEL":"claude-opus-5-5","ANTHROPIC_DEFAULT_HAIKU_MODEL":"claude-haiku-5-5"}}`})
+	if got := ClaudeCode.SavedModel(s); got != "claude-opus-5-5" {
+		t.Errorf("model = %q", got)
+	}
+}

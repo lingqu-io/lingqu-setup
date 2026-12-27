@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lingqu-io/lingqu-setup/internal/store"
 )
@@ -23,10 +24,7 @@ func RunUpdate(ctx context.Context, f *Flow, out io.Writer) error {
 	fail := func(key string, args ...any) error { return errors.New(f.t(key, args...)) }
 
 	say("update.checking")
-	name, program := "setup.sh", "lingqu"
-	if f.System.OS == "windows" {
-		name, program = "setup.ps1", "lingqu.exe"
-	}
+	name, installed := f.installer()
 	script, latest, err := f.Gateway.Installer(ctx, name)
 	if err != nil {
 		return fail("update.offline", "error", err)
@@ -36,9 +34,6 @@ func RunUpdate(ctx context.Context, f *Flow, out io.Writer) error {
 		say("update.latest", "version", current)
 		return nil
 	}
-	// The script always installs to the same place. Anywhere else it would
-	// leave this program as it is and add a second one.
-	installed := filepath.Join(f.System.Home, ".local", "bin", program)
 	if !sameFile(f.System.Program, installed) {
 		return fail("update.elsewhere", "version", latest, "program", f.short(f.System.Program), "path", f.short(installed))
 	}
@@ -48,6 +43,32 @@ func RunUpdate(ctx context.Context, f *Flow, out io.Writer) error {
 	}
 	say("update.done", "from", current, "to", latest)
 	return nil
+}
+
+// installer names the install script and the file it installs. That is always
+// the same place: a program anywhere else would stay as it is and get a second
+// one beside it.
+func (f *Flow) installer() (script, installed string) {
+	script, program := "setup.sh", "lingqu"
+	if f.System.OS == "windows" {
+		script, program = "setup.ps1", "lingqu.exe"
+	}
+	return script, filepath.Join(f.System.Home, ".local", "bin", program)
+}
+
+// newVersion looks for a version to offer. A slow answer is not waited for.
+func (f *Flow) newVersion(ctx context.Context) string {
+	name, installed := f.installer()
+	if !sameFile(f.System.Program, installed) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, latest, err := f.Gateway.Installer(ctx, name)
+	if err != nil || !newer(latest, f.Gateway.Version) {
+		return ""
+	}
+	return latest
 }
 
 // newer compares two release versions. A build without one is older than any.

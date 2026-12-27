@@ -34,6 +34,12 @@ var Codex = Client{
 	},
 	changes: codexChanges,
 	saved:   func(s System) string { return store.Value(codexKey(s), store.Raw, "") },
+	model: func(s System) string {
+		if store.Value(codexConfig(s), store.TOML, "model_provider") != "lingqu" {
+			return "" // the model is another provider's
+		}
+		return store.Value(codexConfig(s), store.TOML, "model")
+	},
 	try: func(model string) []string {
 		args := []string{"exec", "--skip-git-repo-check", "--sandbox", "read-only"}
 		if model != "" {
@@ -108,6 +114,10 @@ func placeCodex(s System, version, files string) error {
 
 func codexKey(s System) string { return filepath.Join(s.State, "keys", "openai.key") }
 
+func codexConfig(s System) string {
+	return filepath.Join(home(s, "CODEX_HOME", ".codex"), "config.toml")
+}
+
 func codexChanges(s System, setup Setup) []store.Change {
 	// Codex asks this command for the key, so the key stays out of config.toml
 	// and needs no environment variable.
@@ -145,6 +155,6 @@ func codexChanges(s System, setup Setup) []store.Change {
 	}
 	return []store.Change{
 		{Path: codexKey(s), Format: store.Raw, Private: true, Ops: []store.Op{store.Set("", setup.Key)}},
-		{Path: filepath.Join(home(s, "CODEX_HOME", ".codex"), "config.toml"), Format: store.TOML, Ops: ops},
+		{Path: codexConfig(s), Format: store.TOML, Ops: ops},
 	}
 }

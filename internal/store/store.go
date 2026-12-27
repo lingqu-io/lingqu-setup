@@ -124,6 +124,13 @@ func (s Store) Configured() bool {
 	return err != nil || len(st.Files) > 0
 }
 
+// Check reports what is wrong with the record, if it cannot be read. Nothing
+// can be changed or restored then.
+func (s Store) Check() error {
+	_, err := s.load()
+	return err
+}
+
 // Notes returns the answers saved with the last Apply.
 func (s Store) Notes() map[string]string {
 	st, err := s.load()

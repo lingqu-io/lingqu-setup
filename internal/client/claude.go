@@ -40,6 +40,15 @@ var ClaudeCode = Client{
 		}
 		return store.Value(claudeSettings(s), store.JSON, "env.ANTHROPIC_AUTH_TOKEN")
 	},
+	model: func(s System) string {
+		model := store.Value(claudeSettings(s), store.JSON, "env.ANTHROPIC_MODEL")
+		if model == store.Value(claudeSettings(s), store.JSON, "env.ANTHROPIC_DEFAULT_HAIKU_MODEL") {
+			// Setup.Fable pins both alike. That was a way around a locked
+			// account, not the user's choice, and is worked out anew each time.
+			return ""
+		}
+		return model
+	},
 	try: func(model string) []string {
 		args := []string{"-p", Prompt, "--permission-mode", "default"}
 		if model != "" {

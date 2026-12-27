@@ -81,6 +81,9 @@ func (m *tui) background(job *Job) tea.Cmd {
 func (m *tui) start(job *Job) tea.Cmd {
 	if job == nil {
 		m.busy, m.progress = "", nil
+		if m.flow.Updating() {
+			return tea.Quit
+		}
 		m.enter()
 		return nil
 	}
@@ -258,6 +261,9 @@ func (m *tui) draw() string {
 	}
 	rule := st.soft.Render(strings.Repeat("─", width))
 	help := m.flow.t(map[Kind]string{Choose: "keys.choose", Pick: "keys.pick", Secret: "keys.secret", Finish: "keys.done"}[s.Kind])
+	if s.Kind == Pick && slices.ContainsFunc(s.Options, func(o Option) bool { return o.On }) {
+		help = m.flow.t("keys.ticked")
+	}
 
 	var top, rows, notes, options, hint []string
 	if m.busy != "" {

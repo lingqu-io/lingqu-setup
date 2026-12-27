@@ -29,7 +29,7 @@ irm https://lingqu.io/setup.ps1 | iex
  Choose the groups to set up
  You can pick several. Each group uses its own key.
 
- ❯ ◉ Claude (Official)        Claude Code   recommended
+ ❯ ○ Claude (Official)        Claude Code   recommended
    ○ OpenAI (Official)        Codex
    ○ Antigravity (Official)   Antigravity CLI
    ○ Claude (Kiro)            Claude Code
@@ -68,7 +68,7 @@ Run `lingqu` again at any time to change the group, model or key, check the setu
 | Antigravity (Official) | Antigravity CLI | `~/.gemini/config/config.json`, `~/.gemini/antigravity-cli/settings.json` |
 
 - Only the settings needed for the connection change. Your other settings, comments and their order stay as they are.
-- By default, the wizard removes the top-level `model` setting from `config.toml` so Codex can choose its own model. If you select a specific model, the wizard saves it there.
+- By default, the wizard removes the top-level `model` setting from `config.toml` so Codex can choose its own model. If you select a specific model, the wizard saves it there, and suggests keeping it the next time you run it.
 - If a shell startup file or the Windows user environment sets a variable that would affect the new setup, the wizard lists it and turns it off only if you agree.
 - Original files, the change record, the Codex key and the import file for the Claude desktop app are kept in `~/.config/lingqu/`, or `%APPDATA%\lingqu` on Windows.
 - Restoring keeps any setting you changed yourself afterwards. If it is one the wizard had written, or the file is gone, the backup of the original stays too, and the wizard tells you where it is.
@@ -90,7 +90,7 @@ Claude Code always asks when it runs as root. Antigravity CLI is set to ask you 
 - The install script downloads the program from this repository's GitHub release page. It contains the SHA-256 of every file and installs nothing that does not match.
 - When you connect from mainland China, the wizard downloads Claude Code and Codex from an npm mirror there. These are the same programs the vendors publish to npm. The wizard checks npm's signature and the SHA-512, and installs nothing that does not match. `lingqu.io` tells from your connection whether you are in mainland China. Antigravity CLI is not published to npm, so it still comes from the official installer.
 - After the import, the Claude desktop app goes through Lingqu instead of the Claude account you signed in with. On first use it downloads components from `downloads.claude.ai`, which may be unreachable from mainland China.
-- `lingqu update` reads the same install script from `lingqu.io` and runs it only if there is a newer version, so the download and the check are the same as when you installed.
+- When you open the wizard, it reads the same install script from `lingqu.io` to see whether there is a newer version. It runs the script only if you agree to update or run `lingqu update` yourself. The download and the check are the same as when you installed.
 - GitHub Actions builds the programs on the release page in this repository. You can check the installed one yourself:
 
   ```sh
@@ -99,13 +99,15 @@ Claude Code always asks when it runs as root. Antigravity CLI is set to ask you 
 
 ## Update
 
+If there is a newer version, the wizard asks whether you want to update. You can skip it. You can also update yourself:
+
 ```sh
 lingqu update
 ```
 
 This replaces only the wizard itself and leaves your settings alone. If there is no newer version, nothing changes. On Windows the old program is moved to the temporary folder and deleted the next time you update or uninstall.
 
-Version 1.0.0 does not have this command. To update it, run the install command at the top again.
+Version 1.2.0 and earlier do not ask. Version 1.0.0 does not have this command either: to update it, run the install command at the top again.
 
 ## Uninstall
 

@@ -4,7 +4,7 @@ Set-Location (Join-Path $PSScriptRoot '..')
 $work = Join-Path ([IO.Path]::GetTempPath()) "lingqu-test-$PID"
 New-Item -ItemType Directory "$work/v0.0.1" | Out-Null
 $env:CGO_ENABLED = '0'
-go build -trimpath -buildvcs=false -ldflags '-s -w -X main.version=0.0.1' -o "$work/v0.0.1/lingqu_windows_amd64.exe" .
+go build -tags fakegateway -trimpath -buildvcs=false -ldflags '-s -w -X main.version=0.0.1' -o "$work/v0.0.1/lingqu_windows_amd64.exe" .
 if ($LASTEXITCODE) { throw 'build failed' }
 $sum = (Get-FileHash "$work/v0.0.1/lingqu_windows_amd64.exe").Hash.ToLower()
 $server = Start-Process python -ArgumentList '-m', 'http.server', '18990', '--bind', '127.0.0.1', '--directory', "`"$work`"" -PassThru -WindowStyle Hidden
@@ -36,6 +36,12 @@ try {
     if ($LASTEXITCODE) { throw 'build failed' }
     & $exe update | Out-Host
     if ($LASTEXITCODE -or (& $exe version) -ne 'lingqu 0.0.1') { throw 'update failed' }
+
+    # Agreeing to the update in the wizard installs it and opens the new version.
+    go build -tags fakegateway -ldflags '-X main.version=0.0.0' -o $exe .
+    if ($LASTEXITCODE) { throw 'build failed' }
+    cmd /c "(echo 1& echo 1)| $exe --plain" | Out-Host
+    if ($LASTEXITCODE -or (& $exe version) -ne 'lingqu 0.0.1') { throw 'update from the wizard failed' }
 
     # Through cmd: Windows PowerShell may send a byte order mark ahead of piped text.
     cmd /c "echo 1| $exe --plain uninstall" | Out-Host

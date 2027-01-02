@@ -1,7 +1,7 @@
 <a href="https://lingqu.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=setup">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/banner/zh-dark.svg">
-    <img src=".github/banner/zh-light.svg" width="100%" alt="灵渠，真 Claude 网关。Claude、GPT、Gemini 带官方原厂签名，可自行验证。支持 Claude Code、Codex 和 Antigravity CLI。">
+    <img src=".github/banner/zh-light.svg" width="100%" alt="灵渠，可验真的 AI 网关。美国本地自有渠道，Claude、GPT、Gemini 带官方原厂签名，可自行验证。支持 Claude Code、Codex 和 Antigravity CLI。">
   </picture>
 </a>
 
@@ -9,7 +9,11 @@
 
 [English](README.en.md) · [Русский](README.ru.md)
 
-一条命令，把 Claude Code、Codex 和 Antigravity CLI 接入[灵渠](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup)。
+[灵渠官网](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup) · [模型与定价](https://lingqu.io/models?utm_source=github&utm_medium=readme&utm_campaign=setup) · [套餐](https://lingqu.io/plans?utm_source=github&utm_medium=readme&utm_campaign=setup) · [企业方案](https://lingqu.io/dedicated?utm_source=github&utm_medium=readme&utm_campaign=setup) · [接入指南](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup) · [注册账号](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup)
+
+[灵渠（lingqu.io）](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup)是面向个人开发者与企业团队的**可验真 AI 网关**：美国本地自有渠道，提供官方渠道的 Claude、GPT 与 Gemini，真实美元明码标价、无倍率换算，不收集提示词。
+
+运行下面一条命令，即可自动安装、配置并测通 Claude Code、Codex 和 Antigravity CLI（及对应桌面版）；修改前自动备份，随时可无损还原。
 
 macOS / Linux：
 
@@ -23,11 +27,26 @@ Windows（PowerShell）：
 irm https://lingqu.io/setup.ps1 | iex
 ```
 
+## 为什么选灵渠（lingqu.io）
+
+- **美国本地自有源头渠道**：在美国本地直接向各模型官方开通上游账号和 API Key 并自行维护，不经多层转手；各分组按渠道隔离、互不混流，缺货如实显示。
+- **原厂模型，一条命令自行验真**：`Claude (官方)` 0 注入现签（Claude Code 请求不添加系统指令，签名由 Anthropic 当场签发）；`Claude (官方)` 与 `OpenAI (官方)` 保留原厂签发的加密推理块，改动任意一个字符即被上游拒收，可在[接入指南](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup)用自有密钥运行公开脚本自行核对。
+- **真实美元明码标价，没有倍率**：余额按真实美元计价，[模型与定价](https://lingqu.io/models?utm_source=github&utm_medium=readme&utm_campaign=setup)页标出的每百万 token 单价就是最终扣费价，没有分组倍率或模型倍率；每次请求均可在工作台查看明细并导出 CSV 对账。
+- **长上下文缓存持续命中**：完整保留官方提示词缓存折扣，同一会话固定经由同一上游凭据处理；在 Claude Code、Codex 长会话中，重复上下文按缓存价计费。
+- **不收集提示词，个人与团队都能用**：服务端不收集、不出售提示词正文。个人用户[注册](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup)即可按量付费或选购[套餐](https://lingqu.io/plans?utm_source=github&utm_medium=readme&utm_campaign=setup)，支持支付宝、USDT（TRC-20 / TON）与门罗币 XMR 充值；企业团队可按用量洽谈[独立隔离资源与企业方案](https://lingqu.io/dedicated?utm_source=github&utm_medium=readme&utm_campaign=setup)（支持按月付费与开票，付款前请先联系我们）。
+
+## 接入向导做什么
+
+- **免手改、连上即测**：交互式选择模型与权限，自动排查冲突环境变量；写入前列出完整改动清单，确认后用官方客户端实测连通。
+- **缺客户端自动安装**：未安装时调用厂商官方安装命令；在中国大陆访问时，Claude Code 和 Codex 自动切换国内 npm 镜像，核对 npm 签名与 SHA-512。
+- **不破坏原配置，随时还原**：只修改接入必需字段，保留原有设置、注释和顺序；改前自动备份，`lingqu restore` 或 `lingqu uninstall` 随时恢复。
+- **源码公开、逐字节可核对**：安装脚本固定 SHA-256，发布包带 GitHub Actions 构建证明（`gh attestation verify`）并支持本地复现构建；密钥仅存本机，只发往 `api.lingqu.io`。
+
 ```
  灵渠接入向导                                                       1/4  选择
  ────────────────────────────────────────────────────────────────────────────
  你想用哪个？
- 可以多选，每个用一把密钥。
+ 可多选，各用一把密钥；改前自动备份，随时可还原。
 
  ❯ ○ Claude   推荐
    ○ Codex    推荐
@@ -44,9 +63,9 @@ irm https://lingqu.io/setup.ps1 | iex
 
 没装客户端时，向导会用厂商自己的安装命令装好。在中国大陆，Claude Code 和 Codex 改从 npm 的国内镜像下载。
 
-桌面版也能用。Codex（在 ChatGPT 桌面版里）和 Antigravity 桌面版与命令行版共用配置，重新打开就生效，不用登录账号。Claude 桌面版要自己导入一次：向导生成导入文件，并列出步骤。只装了桌面版时，向导会问要不要也装命令行版。向导能认出 macOS 和 Windows 上的桌面版，但不会安装它们。
+也支持桌面版。Codex（在 ChatGPT 桌面版里）和 Antigravity 桌面版与命令行版共用配置，重新打开就生效，不用登录账号。Claude 桌面版需手动导入一次：向导生成导入文件并列出步骤。只装了桌面版时，向导会询问是否同时安装命令行版。向导会自动识别 macOS 和 Windows 上的桌面版，但不会安装它们。
 
-以后运行 `lingqu`，可以换分组、换模型、换密钥、检查配置，或恢复原来的配置。界面有中文、英文和俄文，按 `L` 切换。
+之后随时运行 `lingqu`，可以切换分组、更换模型或密钥、检查配置，或恢复原有配置。界面支持中文、英文和俄文，按 `L` 切换。
 
 | 命令 | 作用 |
 |---|---|
@@ -68,7 +87,7 @@ irm https://lingqu.io/setup.ps1 | iex
 | Antigravity (官方) | Antigravity CLI | `~/.gemini/config/config.json`、`~/.gemini/antigravity-cli/settings.json` |
 
 - 只改接入需要的几项，其他设置、注释和顺序都保留。
-- 接入 Codex 时，向导默认移除 `config.toml` 顶层的 `model` 设置，让 Codex 自己选模型。你指定了型号，向导才会把它写入这一项；再次运行时，默认沿用现在的型号。
+- 接入 Codex 时，向导默认移除 `config.toml` 顶层的 `model` 设置，让 Codex 自己选模型。你指定了模型，向导才会把它写入这一项；再次运行时，默认沿用现在的模型。
 - 如果终端启动文件或 Windows 用户环境变量里有会影响新配置的变量，向导会列出来，你同意后才关闭。
 - 原文件、改动记录、Codex 的密钥和 Claude 桌面版的导入文件放在 `~/.config/lingqu/`，Windows 是 `%APPDATA%\lingqu`。
 - 恢复时，你自己后来改过的设置会保留。如果改的正是向导写过的项，或文件已经删了，原文件的备份也会留下，向导会告诉你位置。

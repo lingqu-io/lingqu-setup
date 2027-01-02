@@ -1,4 +1,5 @@
-# Installs the Lingqu setup wizard on Windows and starts it.
+# Installs the Lingqu setup wizard (Claude Code, Codex, Antigravity CLI) on Windows and starts it.
+# Verifies SHA-256 against pinned release checksums before installing.
 #   irm https://lingqu.io/setup.ps1 | iex
 
 # Runs in its own scope, so nothing is left behind in the user's session.
@@ -48,5 +49,5 @@
     $key.Close()
 
     if ([Environment]::UserInteractive -and -not [Console]::IsOutputRedirected) { & $exe }
-    else { Write-Host 'Installed. Open a new terminal and run: lingqu' }
+    else { Write-Host 'Installed lingqu (SHA-256 verified). Open a new terminal and run: lingqu' }
 }

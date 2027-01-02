@@ -1,7 +1,7 @@
 <a href="https://lingqu.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=setup">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/banner/ru-dark.svg">
-    <img src=".github/banner/ru-light.svg" width="100%" alt="Lingqu — шлюз к настоящему Claude. Claude, GPT и Gemini — с оригинальными подписями разработчиков, которые можно проверить самому. Работает с Claude Code, Codex и Antigravity CLI.">
+    <img src=".github/banner/ru-light.svg" width="100%" alt="Lingqu — проверяемый AI-шлюз. Собственные каналы в США. Claude, GPT и Gemini — с оригинальными подписями разработчиков, которые можно проверить самому. Работает с Claude Code, Codex и Antigravity CLI.">
   </picture>
 </a>
 
@@ -9,7 +9,11 @@
 
 [中文](README.md) · [English](README.en.md)
 
-Одна команда подключает Claude Code, Codex и Antigravity CLI к [Lingqu](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup).
+[Сайт](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Модели и цены](https://lingqu.io/models?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Подписки](https://lingqu.io/plans?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Условия для бизнеса](https://lingqu.io/dedicated?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Руководство](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Регистрация](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup)
+
+[Lingqu (lingqu.io)](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup) — **проверяемый AI-шлюз** для разработчиков и команд: собственные каналы в США, официальные каналы Claude, GPT и Gemini, честные цены в долларах США без множителей и без сбора промптов.
+
+Одна команда ниже устанавливает, настраивает и проверяет Claude Code, Codex и Antigravity CLI (а также приложения для компьютера). Исходные настройки предварительно копируются, и их всегда можно вернуть.
 
 macOS / Linux:
 
@@ -23,11 +27,26 @@ Windows (PowerShell):
 irm https://lingqu.io/setup.ps1 | iex
 ```
 
+## Почему Lingqu (lingqu.io)
+
+- **Собственные каналы в США, без посредников**: Мы напрямую открываем аккаунты и API-ключи у поставщиков моделей в США и сами их обслуживаем. Каждая группа изолирована по каналу, смешивания нет, а нехватка ресурса отображается честно.
+- **Оригинальные модели с проверкой одной командой**: `Claude (Официальный)` работает без вставок и с живой подписью (без добавления системных инструкций в запросы Claude Code, подпись выдаётся Anthropic в момент генерации). `Claude (Официальный)` и `OpenAI (Официальный)` передают зашифрованные блоки рассуждений с подписью разработчика — изменение одного символа приводит к отклонению; проверьте сами скриптом из [руководства](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup) со своим ключом.
+- **Настоящие доллары США, без множителей**: Баланс ведётся в реальных USD, а цена на странице [Модели и цены](https://lingqu.io/models?utm_source=github&utm_medium=readme&utm_campaign=setup) и есть цена списания, без множителей моделей и групп. Детализацию запросов можно посмотреть в консоли и выгрузить в CSV для сверки.
+- **Кэш промптов сохраняется в длинных сессиях**: Lingqu сохраняет официальную скидку на кэш промптов и закрепляет сессию за одними учётными данными, поэтому повторяющийся контекст в длинных сессиях Claude Code и Codex оплачивается по цене кэша.
+- **Без сбора промптов — для личной работы и команд**: Мы не собираем и не продаём тексты ваших промптов. После [регистрации](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup) доступна оплата по факту или [подписки](https://lingqu.io/plans?utm_source=github&utm_medium=readme&utm_campaign=setup) через Alipay, USDT (TRC-20 / TON) и Monero (XMR). Для команд доступны выделенные ресурсы, помесячная оплата и выставление счетов в разделе [Условия для бизнеса](https://lingqu.io/dedicated?utm_source=github&utm_medium=readme&utm_campaign=setup) (свяжитесь с нами до оплаты счёта).
+
+## Что делает мастер настройки
+
+- **Без ручной правки и с проверкой связи**: Интерактивный выбор моделей и разрешений, проверка конфликтующих переменных окружения, полный список изменений перед записью и живой тест через официальный клиент.
+- **Автоустановка недостающих клиентов**: Запускает официальный установщик разработчика; из материкового Китая загружает Claude Code и Codex с местного зеркала npm с проверкой подписи npm и SHA-512.
+- **Безопасно и обратимо**: Меняет только нужные для подключения поля, сохраняя остальные настройки, комментарии и их порядок. Сначала делает резервную копию; вернуть всё назад можно командой `lingqu restore` или `lingqu uninstall`.
+- **Исходный код опубликован, сборки проверяются побайтово**: В скриптах зашиты SHA-256, для релизов доступны аттестации GitHub Actions (`gh attestation verify`) и воспроизводимые сборки; ключи хранятся локально и отправляются только на `api.lingqu.io`.
+
 ```
  Настройка Lingqu                                                  1/4  Выбор
  ────────────────────────────────────────────────────────────────────────────
  Чем хотите пользоваться?
- Можно выбрать несколько. Для каждого нужен свой ключ.
+ Можно выбрать несколько (по ключу на каждый). С резервной копией и откатом.
 
  ❯ ○ Claude   рекомендуем
    ○ Codex    рекомендуем

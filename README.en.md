@@ -1,7 +1,7 @@
 <a href="https://lingqu.io/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=setup">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/banner/en-dark.svg">
-    <img src=".github/banner/en-light.svg" width="100%" alt="Lingqu, a genuine Claude gateway. Claude, GPT and Gemini carry their makers' original signatures, which you can verify yourself. Works with Claude Code, Codex and Antigravity CLI.">
+    <img src=".github/banner/en-light.svg" width="100%" alt="Lingqu, a verifiable AI gateway. Our own US channels. Claude, GPT and Gemini carry their makers' original signatures, which you can verify yourself. Works with Claude Code, Codex and Antigravity CLI.">
   </picture>
 </a>
 
@@ -9,7 +9,11 @@
 
 [中文](README.md) · [Русский](README.ru.md)
 
-One command connects Claude Code, Codex and Antigravity CLI to [Lingqu](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup).
+[Website](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Models & Pricing](https://lingqu.io/models?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Plans](https://lingqu.io/plans?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Enterprise](https://lingqu.io/dedicated?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Guide](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup) · [Sign up](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup)
+
+[Lingqu (lingqu.io)](https://lingqu.io/?utm_source=github&utm_medium=readme&utm_campaign=setup) is a **verifiable AI gateway** for individual developers and teams: our own US channels serving official-channel Claude, GPT, and Gemini, priced transparently in real US dollars with no multipliers and no prompt collection.
+
+Run one command below to install, configure, and verify Claude Code, Codex, and Antigravity CLI (plus desktop apps). Originals are backed up first and reversible anytime.
 
 macOS / Linux:
 
@@ -23,11 +27,26 @@ Windows (PowerShell):
 irm https://lingqu.io/setup.ps1 | iex
 ```
 
+## Why Lingqu (lingqu.io)
+
+- **Our own US channels, no middlemen**: We open upstream accounts and API keys directly with each provider in the US and maintain them ourselves. Every group is isolated by channel with no mixing, and out-of-stock channels are shown honestly.
+- **Original models you can verify with one command**: `Claude (Official)` is zero injection and live-signed (no system instructions added to Claude Code requests, signed live by Anthropic). `Claude (Official)` and `OpenAI (Official)` pass through provider-signed encrypted reasoning blocks where changing a single character causes rejection; run the public check script in the [guide](https://lingqu.io/guide?utm_source=github&utm_medium=readme&utm_campaign=setup) with your own key.
+- **Real US dollars, no multipliers**: Your balance is in real USD and the rate on [Models & Pricing](https://lingqu.io/models?utm_source=github&utm_medium=readme&utm_campaign=setup) is the exact rate you pay, with no model or group multipliers. Inspect itemized requests in the console or export CSV to reconcile.
+- **Prompt cache stays warm in long sessions**: Lingqu preserves official prompt-cache discounts and binds each session to one upstream credential, so repeated context in long Claude Code and Codex sessions is billed at the cache rate.
+- **No prompt collection; built for individuals and teams**: We do not collect or sell your prompts. Individuals can [sign up](https://lingqu.io/register?utm_source=github&utm_medium=readme&utm_campaign=setup) for pay-as-you-go or [plans](https://lingqu.io/plans?utm_source=github&utm_medium=readme&utm_campaign=setup) using Alipay, USDT (TRC-20 / TON), or Monero (XMR). Teams can request dedicated capacity, monthly billing, and invoicing through the [Enterprise plan](https://lingqu.io/dedicated?utm_source=github&utm_medium=readme&utm_campaign=setup) (contact us before paying for invoices).
+
+## What the wizard does
+
+- **No hand-editing, tested end to end**: Pick models and permissions interactively, clear conflicting environment variables with your approval, review every diff before writing, and verify with a live test from the official client.
+- **Installs missing clients for you**: Runs each vendor's official installer; from mainland China, downloads Claude Code and Codex from a local npm mirror while verifying npm signatures and SHA-512.
+- **Non-destructive and reversible**: Touches only the fields needed for Lingqu while keeping your other settings, comments, and order intact. Backs up originals first; revert anytime with `lingqu restore` or `lingqu uninstall`.
+- **Public source, byte-for-byte verifiable**: Install scripts pin SHA-256 checksums, releases ship with GitHub Actions attestations (`gh attestation verify`) and reproducible builds, and keys stay on your machine and go only to `api.lingqu.io`.
+
 ```
  Lingqu setup                                                     1/4  Choice
  ────────────────────────────────────────────────────────────────────────────
  Which do you want to use?
- You can pick several. Each one uses its own key.
+ Pick one or more (one key each). Backed up first, reversible anytime.
 
  ❯ ○ Claude   recommended
    ○ Codex    recommended

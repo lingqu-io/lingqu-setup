@@ -31,18 +31,18 @@ FONTS = {
 TEXT = {
     "zh": {
         "brand": "灵渠",
-        "claim": "真 Claude 网关",
-        "proof": ["Claude、GPT、Gemini 带官方原厂签名，可自行验证"],
+        "claim": "可验真的 AI 网关",
+        "proof": ["美国本地自有渠道，Claude、GPT、Gemini 带官方原厂签名"],
     },
     "en": {
         "brand": "Lingqu",
-        "claim": "A genuine Claude gateway",
-        "proof": ["Claude, GPT and Gemini carry their makers’", "original signatures, which you can verify yourself."],
+        "claim": "Verifiable AI gateway",
+        "proof": ["Our own US channels. Claude, GPT and Gemini", "carry their makers’ original signatures."],
     },
     "ru": {
         "brand": "Lingqu",
-        "claim": "Шлюз к настоящему Claude",
-        "proof": ["Claude, GPT и Gemini — с оригинальными подписями", "разработчиков, которые можно проверить самому."],
+        "claim": "Проверяемый AI-шлюз",
+        "proof": ["Собственные каналы в США. Claude, GPT и Gemini —", "с оригинальными подписями разработчиков."],
     },
 }
 CLIENTS = ["Claude Code", "Codex", "Antigravity CLI"]

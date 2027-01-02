@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the Lingqu setup wizard on macOS or Linux and starts it.
+# Installs the Lingqu setup wizard (Claude Code, Codex, Antigravity CLI) on macOS or Linux and starts it.
+# Verifies SHA-256 against pinned release checksums before installing.
 #   curl -fsSL https://lingqu.io/setup.sh | sh
 set -eu
 
@@ -64,7 +65,7 @@ main() {
 	if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
 		"$dir/lingqu" "$@" </dev/tty
 	else
-		echo "Installed. Open a terminal and run: lingqu"
+		echo "Installed lingqu (SHA-256 verified). Open a terminal and run: lingqu"
 	fi
 }
 
